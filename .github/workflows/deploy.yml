@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  deployments: write
 
 concurrency:
   group: global-tool-radar-deploy
@@ -28,10 +29,9 @@ jobs:
           cp index.html dist/index.html
 
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/pages-action@v1
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: global-tool-radar
-          directory: dist
+          command: pages deploy dist --project-name=global-tool-radar
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
