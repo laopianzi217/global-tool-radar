@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Global Tool Radar discovers real user needs, emerging trends, and promising software opportunities around the world.">
   <meta name="theme-color" content="#101b35">
-  <title>Global Tool Radar | Discover What People Need</title> 
+  <title>Global Tool Radar | Discover What People Need</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -147,6 +147,125 @@
       font-size: 12px;
     }
 
+    .needs-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .needs-heading .section-title {
+      margin-bottom: 20px;
+    }
+
+    .needs-info {
+      color: #8a94a6;
+      font-size: 13px;
+    }
+
+    .needs-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 18px;
+    }
+
+    .need-card {
+      background: white;
+      border: 1px solid #e9edf4;
+      border-radius: 12px;
+      padding: 23px;
+      box-shadow: 0 4px 16px rgba(20,35,70,.03);
+    }
+
+    .need-category {
+      display: inline-block;
+      padding: 5px 10px;
+      border-radius: 20px;
+      background: #edf2ff;
+      color: #3659a8;
+      font-size: 12px;
+      margin-bottom: 13px;
+    }
+
+    .need-card h3 {
+      font-size: 17px;
+      line-height: 1.5;
+      margin: 0 0 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .need-description {
+      color: #667085;
+      font-size: 14px;
+      line-height: 1.7;
+      margin: 0 0 15px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .need-detail {
+      color: #748094;
+      font-size: 12px;
+      line-height: 1.6;
+      margin-top: 8px;
+      overflow-wrap: anywhere;
+    }
+
+    .need-scores {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 17px;
+      padding-top: 14px;
+      border-top: 1px solid #edf0f5;
+    }
+
+    .score {
+      padding: 5px 8px;
+      background: #f5f7fb;
+      border-radius: 6px;
+      color: #667085;
+      font-size: 11px;
+    }
+
+    .needs-message {
+      background: white;
+      border: 1px solid #e9edf4;
+      border-radius: 12px;
+      padding: 35px 20px;
+      text-align: center;
+      color: #748094;
+      line-height: 1.7;
+    }
+
+    .pagination {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 15px;
+      margin-top: 25px;
+    }
+
+    .pagination button {
+      border: 1px solid #dce2ec;
+      background: white;
+      color: #344054;
+      padding: 9px 16px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .pagination button:disabled {
+      opacity: .4;
+      cursor: not-allowed;
+    }
+
+    #page-info {
+      color: #667085;
+      font-size: 13px;
+    }
+
     footer {
       text-align: center;
       color: #8a94a6;
@@ -207,6 +326,21 @@
       </p>
     </section>
 
+    <div class="needs-heading">
+      <h2 class="section-title">Latest User Needs</h2>
+      <span id="needs-info" class="needs-info">Loading published needs...</span>
+    </div>
+
+    <section id="needs-container" class="needs-grid">
+      <div class="needs-message">Loading user needs...</div>
+    </section>
+
+    <div class="pagination">
+      <button id="prev-page" disabled>Previous</button>
+      <span id="page-info">Page 1</span>
+      <button id="next-page" disabled>Next</button>
+    </div>
+
     <h2 class="section-title">Explore the Platform</h2>
 
     <section class="grid">
@@ -239,6 +373,10 @@
   <script>
     const API_BASE =
       "https://global-tool-radar-api.laopianzi217.workers.dev";
+
+    let currentPage = 1;
+    let totalPages = 0;
+    let needsLoading = false;
 
     function setStatus(id, message, state) {
       const element = document.getElementById(id);
@@ -273,17 +411,17 @@
           health.success === true &&
           health.database === "connected";
 
-        if (workerOnline) {
-          setStatus("worker-status", "Connected", "online");
-        } else {
-          setStatus("worker-status", "Unavailable", "offline");
-        }
+        setStatus(
+          "worker-status",
+          workerOnline ? "Connected" : "Unavailable",
+          workerOnline ? "online" : "offline"
+        );
 
-        if (databaseOnline) {
-          setStatus("database-status", "Connected", "online");
-        } else {
-          setStatus("database-status", "Unavailable", "offline");
-        }
+        setStatus(
+          "database-status",
+          databaseOnline ? "Connected" : "Unavailable",
+          databaseOnline ? "online" : "offline"
+        );
 
         if (tables.success === true && Array.isArray(tables.tables)) {
           const businessTables = tables.tables.filter(
@@ -292,20 +430,12 @@
               !name.startsWith("sqlite_")
           );
 
-          setStatus(
-            "table-count",
-            businessTables.length + " tables",
-            "online"
-          );
+          setStatus("table-count", businessTables.length + " tables", "online");
         } else {
           setStatus("table-count", "Unavailable", "offline");
         }
 
-        if (
-          workerOnline &&
-          databaseOnline &&
-          tables.success === true
-        ) {
+        if (workerOnline && databaseOnline && tables.success === true) {
           setStatus("overall-status", "All Systems Operational", "online");
           document.getElementById("refresh-info").textContent =
             "Last checked: " + new Date().toLocaleString();
@@ -314,7 +444,6 @@
           document.getElementById("refresh-info").textContent =
             "One or more services are unavailable. Retrying automatically.";
         }
-
       } catch (error) {
         console.error("System status check failed:", error);
 
@@ -328,8 +457,158 @@
       }
     }
 
+    function createTextElement(tag, className, value) {
+      const element = document.createElement(tag);
+      element.className = className;
+      element.textContent = value || "";
+      return element;
+    }
+
+    function createNeedCard(need) {
+      const card = document.createElement("article");
+      card.className = "need-card";
+
+      if (need.category) {
+        card.appendChild(
+          createTextElement("span", "need-category", need.category)
+        );
+      }
+
+      card.appendChild(
+        createTextElement("h3", "", need.title || "Untitled need")
+      );
+
+      if (need.description) {
+        card.appendChild(
+          createTextElement("p", "need-description", need.description)
+        );
+      }
+
+      if (need.problem) {
+        card.appendChild(
+          createTextElement("p", "need-detail", "Problem: " + need.problem)
+        );
+      }
+
+      if (need.target_audience) {
+        card.appendChild(
+          createTextElement(
+            "p",
+            "need-detail",
+            "Target audience: " + need.target_audience
+          )
+        );
+      }
+
+      const scores = document.createElement("div");
+      scores.className = "need-scores";
+
+      [
+        ["Demand", need.demand_score],
+        ["Frequency", need.frequency_score],
+        ["Urgency", need.urgency_score]
+      ].forEach(([label, value]) => {
+        if (value !== null && value !== undefined) {
+          scores.appendChild(
+            createTextElement("span", "score", label + ": " + value)
+          );
+        }
+      });
+
+      if (scores.children.length > 0) {
+        card.appendChild(scores);
+      }
+
+      return card;
+    }
+
+    async function loadNeeds(page = 1) {
+      if (needsLoading) return;
+      needsLoading = true;
+
+      const container = document.getElementById("needs-container");
+      const info = document.getElementById("needs-info");
+
+      info.textContent = "Loading published needs...";
+
+      try {
+        const response = await fetch(
+          API_BASE + "/api/needs?page=" + page + "&limit=12"
+        );
+
+        if (!response.ok) {
+          throw new Error("Needs API request failed");
+        }
+
+        const result = await response.json();
+
+        if (result.success !== true || !Array.isArray(result.data)) {
+          throw new Error("Invalid needs API response");
+        }
+
+        currentPage = result.page;
+        totalPages = result.totalPages;
+
+        container.replaceChildren();
+
+        if (result.data.length === 0) {
+          container.appendChild(
+            createTextElement(
+              "div",
+              "needs-message",
+              "No published user needs yet. New discoveries will appear here when they are reviewed and published."
+            )
+          );
+        } else {
+          result.data.forEach(need => {
+            container.appendChild(createNeedCard(need));
+          });
+        }
+
+        info.textContent = result.total + " published needs";
+
+        document.getElementById("page-info").textContent =
+          "Page " + currentPage + " of " + totalPages;
+
+        document.getElementById("prev-page").disabled =
+          currentPage <= 1;
+
+        document.getElementById("next-page").disabled =
+          currentPage >= totalPages;
+
+      } catch (error) {
+        console.error("Needs loading failed:", error);
+
+        container.replaceChildren(
+          createTextElement(
+            "div",
+            "needs-message",
+            "Unable to load user needs. Please try again later."
+          )
+        );
+
+        info.textContent = "Connection error";
+        document.getElementById("page-info").textContent = "Page unavailable";
+        document.getElementById("prev-page").disabled = true;
+        document.getElementById("next-page").disabled = true;
+      } finally {
+        needsLoading = false;
+      }
+    }
+
+    document.getElementById("prev-page").addEventListener("click", () => {
+      if (currentPage > 1) loadNeeds(currentPage - 1);
+    });
+
+    document.getElementById("next-page").addEventListener("click", () => {
+      if (currentPage < totalPages) loadNeeds(currentPage + 1);
+    });
+
     updateSystemStatus();
+    loadNeeds();
+
     setInterval(updateSystemStatus, 60000);
+    setInterval(() => loadNeeds(currentPage), 60000);
   </script>
 </body>
 </html>
