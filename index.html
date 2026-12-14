@@ -5,15 +5,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Global Tool Radar discovers real user needs, emerging trends, and promising software opportunities around the world.">
+  <meta name="theme-color" content="#101b35">
   <title>Global Tool Radar | Discover What People Need</title>
   <style>
     * { box-sizing: border-box; }
+
     body {
       margin: 0;
       font-family: Arial, sans-serif;
       background: #f5f7fb;
       color: #172033;
     }
+
     header {
       background: #101b35;
       color: white;
@@ -24,9 +27,16 @@
       flex-wrap: wrap;
       gap: 12px;
     }
+
     .logo { font-size: 22px; font-weight: bold; }
     header span { color: #9fb5e9; font-size: 13px; }
-    main { max-width: 1100px; margin: 55px auto; padding: 0 22px; }
+
+    main {
+      max-width: 1100px;
+      margin: 55px auto;
+      padding: 0 22px;
+    }
+
     .hero {
       background: white;
       padding: 55px 35px;
@@ -34,7 +44,12 @@
       text-align: center;
       box-shadow: 0 5px 25px rgba(20,35,70,.06);
     }
-    h1 { font-size: clamp(30px, 5vw, 46px); margin: 0 0 18px; }
+
+    h1 {
+      font-size: clamp(30px, 5vw, 46px);
+      margin: 0 0 18px;
+    }
+
     .hero p {
       color: #667085;
       font-size: 17px;
@@ -42,6 +57,7 @@
       max-width: 680px;
       margin: auto;
     }
+
     .status {
       display: inline-block;
       margin-top: 28px;
@@ -51,28 +67,102 @@
       color: #187747;
       font-size: 13px;
     }
-    .section-title { margin: 45px 0 20px; font-size: 22px; }
+
+    .section-title {
+      margin: 45px 0 20px;
+      font-size: 22px;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 18px;
     }
+
     .card {
       background: white;
       border-radius: 12px;
       padding: 24px;
       border: 1px solid #e9edf4;
     }
-    .card h3 { margin: 0 0 10px; font-size: 17px; }
-    .card p { color: #748094; font-size: 14px; line-height: 1.6; margin: 0; }
+
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 17px;
+    }
+
+    .card p {
+      color: #748094;
+      font-size: 14px;
+      line-height: 1.6;
+      margin: 0;
+    }
+
+    .system-panel {
+      margin-top: 28px;
+      background: white;
+      border: 1px solid #e9edf4;
+      border-radius: 14px;
+      padding: 24px;
+      box-shadow: 0 5px 25px rgba(20,35,70,.04);
+    }
+
+    .system-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .system-heading h2 {
+      margin: 0;
+      font-size: 19px;
+    }
+
+    .system-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 13px 0;
+      border-top: 1px solid #edf0f5;
+      font-size: 14px;
+    }
+
+    .system-label { color: #667085; }
+
+    .system-value {
+      font-weight: bold;
+      color: #667085;
+    }
+
+    .system-value.online { color: #187747; }
+    .system-value.offline { color: #c0392b; }
+
+    .refresh-info {
+      margin: 15px 0 0;
+      color: #98a2b3;
+      font-size: 12px;
+    }
+
     footer {
       text-align: center;
       color: #8a94a6;
       padding: 35px 15px;
       font-size: 13px;
     }
+
+    @media (max-width: 600px) {
+      header { padding: 20px 5%; }
+      main { margin: 30px auto; padding: 0 15px; }
+      .hero { padding: 40px 20px; }
+      .system-panel { padding: 19px; }
+    }
   </style>
 </head>
+
 <body>
   <header>
     <div class="logo">🌐 Global Tool Radar</div>
@@ -89,6 +179,34 @@
       <div class="status">● Platform foundation is being built</div>
     </section>
 
+    <h2 class="section-title">System Status</h2>
+
+    <section class="system-panel">
+      <div class="system-heading">
+        <h2>Live Infrastructure Monitor</h2>
+        <span id="overall-status" class="system-value">Checking...</span>
+      </div>
+
+      <div class="system-row">
+        <span class="system-label">Worker API</span>
+        <span id="worker-status" class="system-value">Checking...</span>
+      </div>
+
+      <div class="system-row">
+        <span class="system-label">D1 Database</span>
+        <span id="database-status" class="system-value">Checking...</span>
+      </div>
+
+      <div class="system-row">
+        <span class="system-label">Business Tables</span>
+        <span id="table-count" class="system-value">Checking...</span>
+      </div>
+
+      <p id="refresh-info" class="refresh-info">
+        Connecting to platform services...
+      </p>
+    </section>
+
     <h2 class="section-title">Explore the Platform</h2>
 
     <section class="grid">
@@ -96,14 +214,17 @@
         <h3>🔎 User Needs</h3>
         <p>Discover real problems and requests shared by users around the world.</p>
       </article>
+
       <article class="card">
         <h3>📈 Trends</h3>
         <p>Monitor emerging topics and changes in global demand.</p>
       </article>
+
       <article class="card">
         <h3>💡 Opportunities</h3>
         <p>Identify promising ideas for practical digital tools.</p>
       </article>
+
       <article class="card">
         <h3>📊 Research Reports</h3>
         <p>Explore research findings and market opportunity analysis.</p>
@@ -114,5 +235,101 @@
   <footer>
     © 2026 Global Tool Radar. Discover needs. Build useful tools.
   </footer>
+
+  <script>
+    const API_BASE =
+      "https://global-tool-radar-api.laopianzi217.workers.dev";
+
+    function setStatus(id, message, state) {
+      const element = document.getElementById(id);
+      element.textContent = message;
+      element.className = "system-value " + (state || "");
+    }
+
+    async function updateSystemStatus() {
+      setStatus("overall-status", "Checking...", "");
+      setStatus("worker-status", "Checking...", "");
+      setStatus("database-status", "Checking...", "");
+      setStatus("table-count", "Checking...", "");
+
+      try {
+        const [healthResponse, tablesResponse] = await Promise.all([
+          fetch(API_BASE + "/api/health"),
+          fetch(API_BASE + "/api/tables")
+        ]);
+
+        if (!healthResponse.ok || !tablesResponse.ok) {
+          throw new Error("API request failed");
+        }
+
+        const health = await healthResponse.json();
+        const tables = await tablesResponse.json();
+
+        const workerOnline =
+          health.success === true &&
+          health.worker === "running";
+
+        const databaseOnline =
+          health.success === true &&
+          health.database === "connected";
+
+        if (workerOnline) {
+          setStatus("worker-status", "Connected", "online");
+        } else {
+          setStatus("worker-status", "Unavailable", "offline");
+        }
+
+        if (databaseOnline) {
+          setStatus("database-status", "Connected", "online");
+        } else {
+          setStatus("database-status", "Unavailable", "offline");
+        }
+
+        if (tables.success === true && Array.isArray(tables.tables)) {
+          const businessTables = tables.tables.filter(
+            name =>
+              !name.startsWith("_cf_") &&
+              !name.startsWith("sqlite_")
+          );
+
+          setStatus(
+            "table-count",
+            businessTables.length + " tables",
+            "online"
+          );
+        } else {
+          setStatus("table-count", "Unavailable", "offline");
+        }
+
+        if (
+          workerOnline &&
+          databaseOnline &&
+          tables.success === true
+        ) {
+          setStatus("overall-status", "All Systems Operational", "online");
+          document.getElementById("refresh-info").textContent =
+            "Last checked: " + new Date().toLocaleString();
+        } else {
+          setStatus("overall-status", "Service Issue", "offline");
+          document.getElementById("refresh-info").textContent =
+            "One or more services are unavailable. Retrying automatically.";
+        }
+
+      } catch (error) {
+        console.error("System status check failed:", error);
+
+        setStatus("overall-status", "Connection Error", "offline");
+        setStatus("worker-status", "Unavailable", "offline");
+        setStatus("database-status", "Unavailable", "offline");
+        setStatus("table-count", "Unavailable", "offline");
+
+        document.getElementById("refresh-info").textContent =
+          "Unable to reach platform services. Retrying automatically.";
+      }
+    }
+
+    updateSystemStatus();
+    setInterval(updateSystemStatus, 60000);
+  </script>
 </body>
 </html>
