@@ -136,7 +136,7 @@ export default {
  async fetch(request,env) {
   const url=new URL(request.url), path=url.pathname, method=request.method;
   if(method==="OPTIONS") return new Response(null,{status:204,headers:corsHeaders});
-  if(path==="/"&&method==="GET") return json({success:true,service:"Global Tool Radar API",status:"running",version:"2.1.0"});
+  if(path==="/"&&method==="GET") return json({success:true,service:"Global Tool Radar API",status:"running",version:"2.2.0"});
   if((path==="/admin"||path==="/admin.html")&&method==="GET") return new Response(adminPage(),{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"same-origin"}});
   if(path==="/api/admin/login"&&method==="POST"){
    if(!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
