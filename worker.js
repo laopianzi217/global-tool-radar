@@ -76,6 +76,16 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <button id="loginBtn" type="submit">Sign In</button></form><p id="loginMsg" class="msg"></p><a href="/" class="muted">Back to public website</a></section>
 <section id="app" class="hidden"><header><div><h1>Global Tool Radar</h1><p class="muted">Private Management Console</p></div><button id="logout" class="secondary">Sign Out</button></header>
 <div id="stats" class="grid"></div>
+<section class="card panel"><header><h2>Sources Management</h2><button id="newSource">+ Add Source</button></header>
+<p id="sourceMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Source</th><th>Platform</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody id="sourcesBody"></tbody></table></div>
+<section id="sourceEditor" class="card panel hidden"><h3 id="sourceEditorTitle">Add Source</h3><form id="sourceForm"><input type="hidden" name="id">
+<label>Name</label><input name="name" maxlength="200" required>
+<div class="row"><div><label>Platform</label><input name="platform" maxlength="100" placeholder="e.g. Reddit" required></div><div><label>Source type</label><select name="source_type"><option value="website">Website</option><option value="rss">RSS</option><option value="api">API</option><option value="forum">Forum</option><option value="social">Social</option><option value="other">Other</option></select></div></div>
+<label>Source URL</label><input name="source_url" type="url" maxlength="2000" placeholder="https://...">
+<label>Configuration (JSON text, optional)</label><textarea name="config" rows="3" placeholder="{}"></textarea>
+<div><label>Active</label><select name="is_active"><option value="1">Enabled</option><option value="0">Disabled</option></select></div>
+<p id="sourceFormMsg" class="msg"></p><button type="submit">Save Source</button><button type="button" id="cancelSource" class="secondary">Cancel</button></form></section>
+</section>
 <section class="card panel"><header><h2>Needs Management</h2><button id="newNeed">+ Add Need</button></header>
 <div class="row"><div><label>Filter by status</label><select id="statusFilter"><option value="">All statuses</option><option>new</option><option>reviewing</option><option>validated</option><option>published</option><option>rejected</option></select></div>
 <div><label>Search</label><input id="search" placeholder="Search title or description"></div></div>
@@ -103,7 +113,13 @@ $("logout").onclick=async()=>{try{await api("/api/admin/logout",{method:"POST"})
 $("statusFilter").onchange=loadNeeds;$("search").oninput=()=>{clearTimeout(window.searchDelay);window.searchDelay=setTimeout(loadNeeds,250)};
 $("newNeed").onclick=()=>openEditor();$("cancelEdit").onclick=()=> $("editor").classList.add("hidden");
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-async function loadAll(){await loadOverview();await loadNeeds()}
+async function loadAll(){await loadOverview();await loadSources();await loadNeeds()}
+async function loadSources(){try{$("sourceMsg").textContent="Loading...";const d=await api("/api/admin/sources");$("sourcesBody").innerHTML=d.data.map(x=>'<tr><td>'+x.id+'</td><td><strong>'+esc(x.name)+'</strong><br><span class="muted">'+esc(x.source_url||"")+'</span></td><td>'+esc(x.platform)+'</td><td>'+esc(x.source_type||"")+'</td><td>'+(x.is_active?'Enabled':'Disabled')+'</td><td class="actions"><button data-source-edit="'+x.id+'">Edit</button><button class="secondary" data-source-toggle="'+x.id+'" data-active="'+(x.is_active?1:0)+'">'+(x.is_active?'Disable':'Enable')+'</button></td></tr>').join("")||'<tr><td colspan="6">No sources configured.</td></tr>';$("sourceMsg").textContent="Showing "+d.data.length+" source(s)"}catch(e){$("sourceMsg").textContent=e.message}}
+$("newSource").onclick=()=>openSourceEditor();$("cancelSource").onclick=()=> $("sourceEditor").classList.add("hidden");
+function openSourceEditor(x={}){const f=$("sourceForm");f.reset();f.elements.id.value=x.id||"";for(const k of ["name","platform","source_url","source_type","config","is_active"])f.elements[k].value=x[k]??({source_type:"website",config:"{}",is_active:1}[k]??"");$("sourceEditorTitle").textContent=x.id?"Edit Source #"+x.id:"Add Source";$("sourceEditor").classList.remove("hidden");$("sourceEditor").scrollIntoView({behavior:"smooth"})}
+$("sourcesBody").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{if(b.dataset.sourceEdit){const d=await api("/api/admin/sources/"+b.dataset.sourceEdit);openSourceEditor(d.data)}if(b.dataset.sourceToggle){const id=b.dataset.sourceToggle,active=Number(b.dataset.active);await api("/api/admin/sources/"+id,{method:"PATCH",body:JSON.stringify({is_active:active?0:1})});await loadAll()}}catch(err){$("sourceMsg").textContent=err.message}});
+$("sourceForm").addEventListener("submit",async e=>{e.preventDefault();const f=e.target,id=f.elements.id.value;const body={name:f.elements.name.value,platform:f.elements.platform.value,source_url:f.elements.source_url.value,source_type:f.elements.source_type.value,config:f.elements.config.value,is_active:Number(f.elements.is_active.value)};try{$("sourceFormMsg").textContent="Saving...";await api(id?"/api/admin/sources/"+id:"/api/admin/sources",{method:id?"PATCH":"POST",body:JSON.stringify(body)});$("sourceFormMsg").textContent="Saved.";$("sourceEditor").classList.add("hidden");await loadAll()}catch(err){$("sourceFormMsg").textContent=err.message}});
+
 async function loadOverview(){try{const d=await api("/api/admin/overview");const labels={sources:"Sources",raw_items:"Raw Items",needs:"Needs",opportunities:"Opportunities",trends:"Trends",collection_runs:"Collection Runs"};$("stats").innerHTML=Object.entries(labels).map(([k,v])=>'<div class="card stat"><span class="muted">'+v+'</span><strong>'+d.counts[k]+'</strong></div>').join("")}catch(e){$("stats").textContent=e.message}}
 async function loadNeeds(){try{$("listMsg").textContent="Loading...";const p=new URLSearchParams();if($("statusFilter").value)p.set("status",$("statusFilter").value);if($("search").value)p.set("q",$("search").value);const d=await api("/api/admin/needs?"+p);$("needsBody").innerHTML=d.data.map(n=>'<tr><td>'+n.id+'</td><td><strong>'+esc(n.title)+'</strong><br><span class="muted">'+esc(n.category||"")+'</span></td><td>'+esc(n.status)+'</td><td>'+esc(n.created_at)+'</td><td class="actions"><button data-edit="'+n.id+'">Edit</button>'+(n.status==="published"?'<button class="secondary" data-unpublish="'+n.id+'">Unpublish</button>':'<button data-publish="'+n.id+'">Publish</button>')+'</td></tr>').join("")||'<tr><td colspan="5">No needs found.</td></tr>';$("listMsg").textContent="Showing "+d.data.length+" record(s)"}catch(e){$("listMsg").textContent=e.message}}
 $("needsBody").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{if(b.dataset.edit){const d=await api("/api/admin/needs/"+b.dataset.edit);openEditor(d.data)}if(b.dataset.publish||b.dataset.unpublish){const id=b.dataset.publish||b.dataset.unpublish;await api("/api/admin/needs/"+id,{method:"PATCH",body:JSON.stringify({status:b.dataset.publish?"published":"reviewing"})});await loadAll()}}catch(err){$("listMsg").textContent=err.message}});
@@ -142,6 +158,31 @@ export default {
     try{const names=["sources","raw_items","needs","opportunities","trends","collection_runs"];const counts={};for(const name of names){const r=await env.DB.prepare("SELECT COUNT(*) AS n FROM "+name).first();counts[name]=r?.n||0}
      const statuses=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM needs GROUP BY status").all();return json({success:true,counts,need_statuses:statuses.results},200,{"Cache-Control":"no-store"});
     }catch(e){console.error(e);return json({success:false,error:"Unable to load overview"},500)}
+   }
+   if(path==="/api/admin/sources"&&method==="GET"){
+    try{const r=await env.DB.prepare("SELECT id,name,platform,source_url,source_type,is_active,config,created_at,updated_at FROM sources ORDER BY created_at DESC,id DESC LIMIT 500").all();return json({success:true,data:r.results},200,{"Cache-Control":"no-store"})}
+    catch(e){console.error(e);return json({success:false,error:"Unable to retrieve sources"},500)}
+   }
+   if(path==="/api/admin/sources"&&method==="POST"){
+    try{const b=await request.json();if(typeof b.name!=="string"||!b.name.trim()||b.name.length>200||typeof b.platform!=="string"||!b.platform.trim()||b.platform.length>100)return json({success:false,error:"Name and platform are required"},400);
+     const active=Number(b.is_active)===0?0:1;const r=await env.DB.prepare("INSERT INTO sources (name,platform,source_url,source_type,is_active,config) VALUES (?,?,?,?,?,?)").bind(b.name.trim(),b.platform.trim(),String(b.source_url||"").slice(0,2000),String(b.source_type||"other").slice(0,100),active,String(b.config||"").slice(0,10000)).run();
+     return json({success:true,id:r.meta?.last_row_id},201,{"Cache-Control":"no-store"});
+    }catch(e){console.error(e);return json({success:false,error:"Unable to create source"},500)}
+   }
+   const sourceMatch=path.match(/^\/api\/admin\/sources\/(\d+)$/);
+   if(sourceMatch&&method==="GET"){const r=await env.DB.prepare("SELECT * FROM sources WHERE id=?").bind(Number(sourceMatch[1])).first();return r?json({success:true,data:r},200,{"Cache-Control":"no-store"}):json({success:false,error:"Source not found"},404)}
+   if(sourceMatch&&method==="PATCH"){
+    try{const id=Number(sourceMatch[1]),b=await request.json(),allowed=["name","platform","source_url","source_type","config","is_active"],sets=[],args=[];
+     for(const k of allowed){if(!(k in b))continue;let v=b[k];
+      if(k==="name"||k==="platform"){if(typeof v!=="string"||!v.trim()||v.length>(k==="name"?200:100))return json({success:false,error:"Invalid "+k},400);v=v.trim()}
+      if(k==="source_url")v=String(v||"").slice(0,2000);if(k==="source_type")v=String(v||"other").slice(0,100);if(k==="config")v=String(v||"").slice(0,10000);
+      if(k==="is_active"){v=Number(v);if(v!==0&&v!==1)return json({success:false,error:"is_active must be 0 or 1"},400)}
+      sets.push(k+"=?");args.push(v)
+     }
+     if(!sets.length)return json({success:false,error:"No valid fields supplied"},400);sets.push("updated_at=CURRENT_TIMESTAMP");args.push(id);
+     const r=await env.DB.prepare("UPDATE sources SET "+sets.join(",")+" WHERE id=?").bind(...args).run();if(!r.meta?.changes)return json({success:false,error:"Source not found"},404);
+     return json({success:true,id},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error(e);return json({success:false,error:"Unable to update source"},500)}
    }
    if(path==="/api/admin/needs"&&method==="GET"){
     try{const status=url.searchParams.get("status")||"",q=(url.searchParams.get("q")||"").slice(0,150);let sql="SELECT id,title,description,category,problem,target_audience,frequency_score,demand_score,urgency_score,status,created_at,updated_at FROM needs WHERE 1=1",args=[];
