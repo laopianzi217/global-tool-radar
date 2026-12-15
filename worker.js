@@ -1,0 +1,190 @@
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
+const COOKIE_NAME = "gtr_session";
+const SESSION_DURATION = 8 * 60 * 60;
+const NEED_STATUSES = ["new", "reviewing", "validated", "published", "rejected"];
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data, null, 2), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
+  });
+}
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function base64UrlDecode(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+async function getSigningKey(secret) {
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+async function createSession(secret) {
+  const payload = { exp: Math.floor(Date.now() / 1000) + SESSION_DURATION };
+  const data = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await getSigningKey(secret);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  return data + "." + base64UrlEncode(new Uint8Array(signature));
+}
+async function verifySession(request, secret) {
+  if (!secret) return false;
+  try {
+    const header = request.headers.get("Cookie") || "";
+    const item = header.split(";").map(v => v.trim()).find(v => v.startsWith(COOKIE_NAME + "="));
+    if (!item) return false;
+    const parts = item.slice(COOKIE_NAME.length + 1).split(".");
+    if (parts.length !== 2) return false;
+    const key = await getSigningKey(secret);
+    if (!await crypto.subtle.verify("HMAC", key, base64UrlDecode(parts[1]), new TextEncoder().encode(parts[0]))) return false;
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
+    return Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000);
+  } catch { return false; }
+}
+function isSameOrigin(request) {
+  return request.headers.get("Origin") === new URL(request.url).origin;
+}
+async function requireAdmin(request, env) {
+  return verifySession(request, env.AUTH_SECRET || "");
+}
+function adminPage() {
+return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Global Tool Radar | Admin</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1120;color:#e5e7eb;font:15px Arial,sans-serif}
+.wrap{max-width:1120px;margin:auto;padding:28px 20px}.card{background:#111c2e;border:1px solid #263449;border-radius:12px;padding:20px}
+.login{max-width:420px;margin:9vh auto}.muted{color:#94a3b8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;margin:20px 0}
+.stat strong{display:block;font-size:28px;margin-top:9px}input,textarea,select{width:100%;padding:11px;margin:7px 0 14px;background:#0b1120;color:#fff;border:1px solid #334155;border-radius:7px}
+button{padding:10px 14px;border:0;border-radius:7px;background:#2563eb;color:white;cursor:pointer;margin:3px}button.secondary{background:#334155}button.danger{background:#9f1239}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #263449;vertical-align:top}th{color:#94a3b8;font-size:13px}
+.panel{margin-top:18px}.hidden{display:none}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.actions{white-space:nowrap}.msg{min-height:22px;color:#93c5fd}
+@media(max-width:650px){.row{grid-template-columns:1fr}.tablewrap{overflow-x:auto}th,td{min-width:110px}}
+</style></head><body><main class="wrap">
+<section id="login" class="card login"><h1>Admin Login</h1><p class="muted">Global Tool Radar · Private Management Console</p>
+<form id="loginForm"><label>Username</label><input name="username" autocomplete="username" required>
+<label>Password</label><input name="password" type="password" autocomplete="current-password" required>
+<button id="loginBtn" type="submit">Sign In</button></form><p id="loginMsg" class="msg"></p><a href="/" class="muted">Back to public website</a></section>
+<section id="app" class="hidden"><header><div><h1>Global Tool Radar</h1><p class="muted">Private Management Console</p></div><button id="logout" class="secondary">Sign Out</button></header>
+<div id="stats" class="grid"></div>
+<section class="card panel"><header><h2>Needs Management</h2><button id="newNeed">+ Add Need</button></header>
+<div class="row"><div><label>Filter by status</label><select id="statusFilter"><option value="">All statuses</option><option>new</option><option>reviewing</option><option>validated</option><option>published</option><option>rejected</option></select></div>
+<div><label>Search</label><input id="search" placeholder="Search title or description"></div></div>
+<p id="listMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Need</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="needsBody"></tbody></table></div>
+</section>
+<section id="editor" class="card panel hidden"><h2 id="editorTitle">Add Need</h2><form id="needForm"><input type="hidden" name="id">
+<label>Title</label><input name="title" maxlength="250" required>
+<label>Description</label><textarea name="description" rows="3"></textarea>
+<div class="row"><div><label>Category</label><input name="category"></div><div><label>Target audience</label><input name="target_audience"></div></div>
+<label>Problem</label><textarea name="problem" rows="3"></textarea>
+<div class="row"><div><label>Frequency score (0–100)</label><input name="frequency_score" type="number" min="0" max="100" step="0.1"></div>
+<div><label>Demand score (0–100)</label><input name="demand_score" type="number" min="0" max="100" step="0.1"></div></div>
+<div class="row"><div><label>Urgency score (0–100)</label><input name="urgency_score" type="number" min="0" max="100" step="0.1"></div>
+<div><label>Status</label><select name="status"><option>new</option><option>reviewing</option><option>validated</option><option>published</option><option>rejected</option></select></div></div>
+<p id="formMsg" class="msg"></p><button type="submit">Save</button><button type="button" id="cancelEdit" class="secondary">Cancel</button></form></section>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+async function api(path,options={}){const r=await fetch(path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed");return d}
+function showApp(){ $("login").classList.add("hidden");$("app").classList.remove("hidden");loadAll() }
+function showLogin(){ $("app").classList.add("hidden");$("login").classList.remove("hidden") }
+async function checkSession(){try{const s=await api("/api/admin/session");if(s.authenticated)showApp()}catch{}}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginBtn").disabled=true;$("loginMsg").textContent="Signing in...";try{const f=new FormData(e.target);await api("/api/admin/login",{method:"POST",body:JSON.stringify({username:f.get("username"),password:f.get("password")})});e.target.reset();showApp()}catch(err){$("loginMsg").textContent=err.message}finally{$("loginBtn").disabled=false}});
+$("logout").onclick=async()=>{try{await api("/api/admin/logout",{method:"POST"})}finally{showLogin()}};
+$("statusFilter").onchange=loadNeeds;$("search").oninput=()=>{clearTimeout(window.searchDelay);window.searchDelay=setTimeout(loadNeeds,250)};
+$("newNeed").onclick=()=>openEditor();$("cancelEdit").onclick=()=> $("editor").classList.add("hidden");
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function loadAll(){await loadOverview();await loadNeeds()}
+async function loadOverview(){try{const d=await api("/api/admin/overview");const labels={sources:"Sources",raw_items:"Raw Items",needs:"Needs",opportunities:"Opportunities",trends:"Trends",collection_runs:"Collection Runs"};$("stats").innerHTML=Object.entries(labels).map(([k,v])=>'<div class="card stat"><span class="muted">'+v+'</span><strong>'+d.counts[k]+'</strong></div>').join("")}catch(e){$("stats").textContent=e.message}}
+async function loadNeeds(){try{$("listMsg").textContent="Loading...";const p=new URLSearchParams();if($("statusFilter").value)p.set("status",$("statusFilter").value);if($("search").value)p.set("q",$("search").value);const d=await api("/api/admin/needs?"+p);$("needsBody").innerHTML=d.data.map(n=>'<tr><td>'+n.id+'</td><td><strong>'+esc(n.title)+'</strong><br><span class="muted">'+esc(n.category||"")+'</span></td><td>'+esc(n.status)+'</td><td>'+esc(n.created_at)+'</td><td class="actions"><button data-edit="'+n.id+'">Edit</button>'+(n.status==="published"?'<button class="secondary" data-unpublish="'+n.id+'">Unpublish</button>':'<button data-publish="'+n.id+'">Publish</button>')+'</td></tr>').join("")||'<tr><td colspan="5">No needs found.</td></tr>';$("listMsg").textContent="Showing "+d.data.length+" record(s)"}catch(e){$("listMsg").textContent=e.message}}
+$("needsBody").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{if(b.dataset.edit){const d=await api("/api/admin/needs/"+b.dataset.edit);openEditor(d.data)}if(b.dataset.publish||b.dataset.unpublish){const id=b.dataset.publish||b.dataset.unpublish;await api("/api/admin/needs/"+id,{method:"PATCH",body:JSON.stringify({status:b.dataset.publish?"published":"reviewing"})});await loadAll()}}catch(err){$("listMsg").textContent=err.message}});
+function openEditor(n={}){const f=$("needForm");f.reset();f.elements.id.value=n.id||"";for(const k of ["title","description","category","target_audience","problem","frequency_score","demand_score","urgency_score","status"])f.elements[k].value=n[k]??(k==="status"?"new":"");$("editorTitle").textContent=n.id?"Edit Need #"+n.id:"Add Need";$("editor").classList.remove("hidden");$("editor").scrollIntoView({behavior:"smooth"})}
+$("needForm").addEventListener("submit",async e=>{e.preventDefault();const f=e.target;const body={};for(const k of ["title","description","category","target_audience","problem","status"])body[k]=f.elements[k].value;for(const k of ["frequency_score","demand_score","urgency_score"])body[k]=Number(f.elements[k].value||0);try{$("formMsg").textContent="Saving...";const id=f.elements.id.value;await api(id?"/api/admin/needs/"+id:"/api/admin/needs",{method:id?"PATCH":"POST",body:JSON.stringify(body)});$("formMsg").textContent="Saved."; $("editor").classList.add("hidden");await loadAll()}catch(err){$("formMsg").textContent=err.message}});
+checkSession();
+</script></body></html>`;
+}
+async function adminJson(request, env, data, status=200) {
+  if (!await requireAdmin(request, env)) return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
+  return json(data,status,{"Cache-Control":"no-store"});
+}
+export default {
+ async fetch(request,env) {
+  const url=new URL(request.url), path=url.pathname, method=request.method;
+  if(method==="OPTIONS") return new Response(null,{status:204,headers:corsHeaders});
+  if(path==="/"&&method==="GET") return json({success:true,service:"Global Tool Radar API",status:"running",version:"2.1.0"});
+  if((path==="/admin"||path==="/admin.html")&&method==="GET") return new Response(adminPage(),{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"same-origin"}});
+  if(path==="/api/admin/login"&&method==="POST"){
+   if(!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   if(!env.ADMIN_USERNAME||!env.ADMIN_PASSWORD||!env.AUTH_SECRET||env.AUTH_SECRET.length<32)return json({success:false,error:"Authentication is not configured"},500);
+   try{const b=await request.json();if(typeof b.username!=="string"||typeof b.password!=="string"||b.username.length>128||b.password.length>256)return json({success:false,error:"Invalid credentials"},400);
+    if(b.username!==env.ADMIN_USERNAME||b.password!==env.ADMIN_PASSWORD)return json({success:false,error:"Incorrect username or password"},401);
+    const token=await createSession(env.AUTH_SECRET);return json({success:true,message:"Login successful"},200,{"Set-Cookie":COOKIE_NAME+"="+token+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age="+SESSION_DURATION,"Cache-Control":"no-store"});
+   }catch(e){console.error("Login error:",e);return json({success:false,error:"Unable to process login"},400)}
+  }
+  if(path==="/api/admin/session"&&method==="GET")return json({success:true,authenticated:await verifySession(request,env.AUTH_SECRET||"")},200,{"Cache-Control":"no-store"});
+  if(path==="/api/admin/logout"&&method==="POST"){
+   if(!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   return json({success:true},200,{"Set-Cookie":COOKIE_NAME+"=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0","Cache-Control":"no-store"});
+  }
+  if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
+   if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
+   if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   if(path==="/api/admin/overview"&&method==="GET"){
+    try{const names=["sources","raw_items","needs","opportunities","trends","collection_runs"];const counts={};for(const name of names){const r=await env.DB.prepare("SELECT COUNT(*) AS n FROM "+name).first();counts[name]=r?.n||0}
+     const statuses=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM needs GROUP BY status").all();return json({success:true,counts,need_statuses:statuses.results},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error(e);return json({success:false,error:"Unable to load overview"},500)}
+   }
+   if(path==="/api/admin/needs"&&method==="GET"){
+    try{const status=url.searchParams.get("status")||"",q=(url.searchParams.get("q")||"").slice(0,150);let sql="SELECT id,title,description,category,problem,target_audience,frequency_score,demand_score,urgency_score,status,created_at,updated_at FROM needs WHERE 1=1",args=[];
+     if(status){if(!NEED_STATUSES.includes(status))return json({success:false,error:"Invalid status"},400);sql+=" AND status=?";args.push(status)}
+     if(q){sql+=" AND (title LIKE ? OR description LIKE ?)";args.push("%"+q+"%","%"+q+"%")}
+     sql+=" ORDER BY created_at DESC,id DESC LIMIT 200";const r=await env.DB.prepare(sql).bind(...args).all();return json({success:true,data:r.results},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error(e);return json({success:false,error:"Unable to retrieve needs"},500)}
+   }
+   if(path==="/api/admin/needs"&&method==="POST"){
+    try{const b=await request.json();if(typeof b.title!=="string"||!b.title.trim()||b.title.length>250)return json({success:false,error:"A title of 1–250 characters is required"},400);
+     const status=NEED_STATUSES.includes(b.status)?b.status:"new";const score=k=>Number.isFinite(Number(b[k]))?Math.max(0,Math.min(100,Number(b[k]))):0;
+     const r=await env.DB.prepare("INSERT INTO needs (title,description,category,problem,target_audience,frequency_score,demand_score,urgency_score,status) VALUES (?,?,?,?,?,?,?,?,?)").bind(b.title.trim(),String(b.description||"").slice(0,10000),String(b.category||"").slice(0,120),String(b.problem||"").slice(0,10000),String(b.target_audience||"").slice(0,250),score("frequency_score"),score("demand_score"),score("urgency_score"),status).run();
+     return json({success:true,id:r.meta?.last_row_id},201,{"Cache-Control":"no-store"});
+    }catch(e){console.error(e);return json({success:false,error:"Unable to create need"},500)}
+   }
+   const match=path.match(/^\/api\/admin\/needs\/(\d+)$/);
+   if(match&&method==="GET"){const r=await env.DB.prepare("SELECT * FROM needs WHERE id=?").bind(Number(match[1])).first();return r?json({success:true,data:r},200,{"Cache-Control":"no-store"}):json({success:false,error:"Need not found"},404)}
+   if(match&&method==="PATCH"){
+    try{const id=Number(match[1]),b=await request.json(),allowed=["title","description","category","problem","target_audience","frequency_score","demand_score","urgency_score","status"],sets=[],args=[];
+     for(const k of allowed){if(!(k in b))continue;let v=b[k];if(k==="title"){if(typeof v!=="string"||!v.trim()||v.length>250)return json({success:false,error:"Invalid title"},400);v=v.trim()}
+      if(k==="status"&&!NEED_STATUSES.includes(v))return json({success:false,error:"Invalid status"},400);
+      if(["frequency_score","demand_score","urgency_score"].includes(k)){v=Number(v);if(!Number.isFinite(v))return json({success:false,error:"Invalid score"},400);v=Math.max(0,Math.min(100,v))}
+      if(["description","problem"].includes(k))v=String(v||"").slice(0,10000);
+      if(k==="category")v=String(v||"").slice(0,120);if(k==="target_audience")v=String(v||"").slice(0,250);
+      sets.push(k+"=?");args.push(v)
+     }
+     if(!sets.length)return json({success:false,error:"No valid fields supplied"},400);
+     sets.push("updated_at=CURRENT_TIMESTAMP");args.push(id);const r=await env.DB.prepare("UPDATE needs SET "+sets.join(",")+" WHERE id=?").bind(...args).run();
+     if(!r.meta?.changes)return json({success:false,error:"Need not found"},404);return json({success:true,id},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error(e);return json({success:false,error:"Unable to update need"},500)}
+   }
+   return json({success:false,error:"Not found"},404);
+  }
+  if(method!=="GET")return json({success:false,error:"Method not allowed"},405);
+  if(path==="/api/health"){try{const r=await env.DB.prepare("SELECT 1 AS database_connected").first();return json({success:true,worker:"running",database:r?.database_connected===1?"connected":"error"})}catch(e){console.error(e);return json({success:false,worker:"running",database:"error"},500)}}
+  if(path==="/api/tables"){try{const r=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();return json({success:true,count:r.results.length,tables:r.results.map(x=>x.name)})}catch(e){console.error(e);return json({success:false,error:"Unable to read database tables"},500)}}
+  if(path==="/api/needs"){
+   try{const pageN=Number(url.searchParams.get("page")||1),limitN=Number(url.searchParams.get("limit")||20);if(!Number.isInteger(pageN)||pageN<1||!Number.isInteger(limitN)||limitN<1)return json({success:false,error:"Invalid page or limit"},400);
+    const limit=Math.min(limitN,100),offset=(pageN-1)*limit,count=await env.DB.prepare("SELECT COUNT(*) AS total FROM needs WHERE status='published'").first();
+    const r=await env.DB.prepare("SELECT id,title,description,category,problem,target_audience,frequency_score,demand_score,urgency_score,created_at,updated_at FROM needs WHERE status='published' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?").bind(limit,offset).all();
+    const total=count?.total||0;return json({success:true,page:pageN,limit,total,totalPages:Math.ceil(total/limit),data:r.results});
+   }catch(e){console.error(e);return json({success:false,error:"Unable to retrieve published needs"},500)}
+  }
+  return json({success:false,error:"Not found"},404);
+ }
+};
