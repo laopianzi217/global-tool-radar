@@ -261,7 +261,7 @@ export default {
      apiUrl.searchParams.set("pagesize","50");
      apiUrl.searchParams.set("fromdate",String(fromdate));
      const response=await fetch(apiUrl.toString(),{headers:{"Accept":"application/json","User-Agent":"GlobalToolRadar/1.0 (public question metadata collector)"}});
-     if(!response.ok) return json({success:false,error:"Stack Exchange API returned HTTP "+response.status},502,{"Cache-Control":"no-store"});
+     if(!response.ok){const errorBody=await response.text();return json({success:false,error:"Stack Exchange API returned HTTP "+response.status,api_error_detail:errorBody.slice(0,1200)},502,{"Cache-Control":"no-store"});}
      const payload=await response.json();
      if(payload.error_id) return json({success:false,error:"Stack Exchange API error: "+String(payload.error_name||payload.error_message||payload.error_id)},502,{"Cache-Control":"no-store"});
      if(Number(payload.backoff)>0){config.backoff_until=now+Number(payload.backoff);await env.DB.prepare("UPDATE sources SET config=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(config),source.id).run();return json({success:false,error:"Stack Exchange API requested a backoff. Retry after "+new Date(config.backoff_until*1000).toISOString()},429,{"Cache-Control":"no-store"});}
