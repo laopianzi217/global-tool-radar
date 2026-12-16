@@ -182,7 +182,7 @@ $("processDemo").addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify({})
     });
-    $("processMsg").textContent = `Finished. Processed: ${result.processed || 0}, Failed: ${result.failed || 0}, Skipped: ${result.skipped || 0}.`;
+    $("processMsg").textContent = "Finished. Processed: " + (result.processed || 0) + ", Failed: " + (result.failed || 0) + ", Skipped: " + (result.skipped || 0) + ".";
     await loadAll();
   } catch (error) {
     $("processMsg").textContent = error.message;
