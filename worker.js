@@ -182,7 +182,14 @@ $("processDemo").addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify({})
     });
-    $("processMsg").textContent = "Finished. Processed: " + (result.processed || 0) + ", Failed: " + (result.failed || 0) + ", Skipped: " + (result.skipped || 0) + ".";
+    const found = Number(result.found || 0);
+    const processed = Number(result.processed || 0);
+    const failed = Number(result.failed || 0);
+    const skipped = Number(result.skipped || 0);
+    const totalProcessed = Number(result.total_processed || 0);
+    $("processMsg").textContent = found === 0
+      ? "No pending demo items found. Previously processed demo items: " + totalProcessed + "."
+      : "Finished this run. Found: " + found + ", Processed: " + processed + ", Failed: " + failed + ", Skipped: " + skipped + ". Total processed demo items: " + totalProcessed + ".";
     await loadAll();
   } catch (error) {
     $("processMsg").textContent = error.message;
@@ -258,7 +265,11 @@ export default {
        failed++;
       }
      }
-     return json({success:true,found:(pending.results||[]).length,processed,failed,skipped},200,{"Cache-Control":"no-store"});
+     const totalResult = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM raw_items r INNER JOIN needs n ON n.raw_item_id=r.id WHERE json_valid(r.metadata) AND json_extract(r.metadata,'$.test_data')=1 AND r.processing_status='processed'"
+     ).first();
+     const total_processed = Number(totalResult?.n || 0);
+     return json({success:true,found:(pending.results||[]).length,processed,failed,skipped,total_processed},200,{"Cache-Control":"no-store"});
     } catch(e) {
      console.error("Demo processing error:",e);
      return json({success:false,error:"Unable to process demo items"},500,{"Cache-Control":"no-store"});
