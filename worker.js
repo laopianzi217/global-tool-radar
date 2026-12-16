@@ -252,7 +252,8 @@ export default {
      let config={};
      try{config=JSON.parse(source.config||"{}")}catch{config={}}
      const now=Math.floor(Date.now()/1000);
-     const fromdate=Number.isInteger(config.last_collected_at)?Math.max(0,config.last_collected_at-86400):now-7*86400;
+     if(Number(config.backoff_until)>now) return json({success:false,error:"Stack Exchange API backoff is active until "+new Date(Number(config.backoff_until)*1000).toISOString()},429,{"Cache-Control":"no-store"});
+     const fromdate=Number.isInteger(config.last_collected_at)?config.last_collected_at:now-7*86400;
      const apiUrl=new URL("https://api.stackexchange.com/2.3/questions");
      apiUrl.searchParams.set("site","stackoverflow");
      apiUrl.searchParams.set("order","desc");
