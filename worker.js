@@ -122,8 +122,8 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <button id="loginBtn" type="submit">Sign In</button></form><p id="loginMsg" class="msg"></p><a href="/" class="muted">Back to public website</a></section>
 <section id="app" class="hidden"><header><div><h1>Global Tool Radar</h1><p class="muted">Private Management Console</p></div><button id="logout" class="secondary">Sign Out</button></header>
 <div id="stats" class="grid"></div>
-<section class="card panel"><header><h2>Sources Management</h2><button id="newSource">+ Add Source</button></header>
-<p id="sourceMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Source</th><th>Platform</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody id="sourcesBody"></tbody></table></div>
+<section class="card panel"><header><h2>Sources Management</h2><div><button id="collectStackOverflow" class="secondary">Collect Stack Overflow</button><button id="newSource">+ Add Source</button></div></header>
+<p id="sourceMsg" class="msg"></p><p id="collectionMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Source</th><th>Platform</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody id="sourcesBody"></tbody></table></div>
 <section id="sourceEditor" class="card panel hidden"><h3 id="sourceEditorTitle">Add Source</h3><form id="sourceForm"><input type="hidden" name="id">
 <label>Name</label><input name="name" maxlength="200" required>
 <div class="row"><div><label>Platform</label><input name="platform" maxlength="100" placeholder="e.g. Reddit" required></div><div><label>Source type</label><select name="source_type"><option value="website">Website</option><option value="rss">RSS</option><option value="api">API</option><option value="forum">Forum</option><option value="social">Social</option><option value="other">Other</option></select></div></div>
@@ -161,6 +161,20 @@ $("statusFilter").onchange=loadNeeds;$("search").oninput=()=>{clearTimeout(windo
 $("newNeed").onclick=()=>openEditor();$("cancelEdit").onclick=()=> $("editor").classList.add("hidden");
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function loadAll(){await loadOverview();await loadSources();await loadNeeds()}
+$("collectStackOverflow").addEventListener("click", async () => {
+  const button = $("collectStackOverflow");
+  button.disabled = true;
+  $("collectionMsg").textContent = "Collecting recent public questions from Stack Overflow...";
+  try {
+    const result = await api("/api/admin/collect-stackexchange", { method: "POST", body: JSON.stringify({}) });
+    $("collectionMsg").textContent = "Collection complete. Retrieved: " + Number(result.found || 0) + ", inserted: " + Number(result.inserted || 0) + ", duplicates: " + Number(result.duplicates || 0) + ". API quota remaining: " + (result.quota_remaining ?? "not reported") + "." + (result.has_more ? " More results are available; this run is limited to the first 50." : "");
+    await loadAll();
+  } catch (error) {
+    $("collectionMsg").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 async function loadSources(){try{$("sourceMsg").textContent="Loading...";const d=await api("/api/admin/sources");$("sourcesBody").innerHTML=d.data.map(x=>'<tr><td>'+x.id+'</td><td><strong>'+esc(x.name)+'</strong><br><span class="muted">'+esc(x.source_url||"")+'</span></td><td>'+esc(x.platform)+'</td><td>'+esc(x.source_type||"")+'</td><td>'+(x.is_active?'Enabled':'Disabled')+'</td><td class="actions"><button data-source-edit="'+x.id+'">Edit</button><button class="secondary" data-source-toggle="'+x.id+'" data-active="'+(x.is_active?1:0)+'">'+(x.is_active?'Disable':'Enable')+'</button></td></tr>').join("")||'<tr><td colspan="6">No sources configured.</td></tr>';$("sourceMsg").textContent="Showing "+d.data.length+" source(s)"}catch(e){$("sourceMsg").textContent=e.message}}
 $("newSource").onclick=()=>openSourceEditor();$("cancelSource").onclick=()=> $("sourceEditor").classList.add("hidden");
 function openSourceEditor(x={}){const f=$("sourceForm");f.reset();f.elements.id.value=x.id||"";for(const k of ["name","platform","source_url","source_type","config","is_active"])f.elements[k].value=x[k]??({source_type:"website",config:"{}",is_active:1}[k]??"");$("sourceEditorTitle").textContent=x.id?"Edit Source #"+x.id:"Add Source";$("sourceEditor").classList.remove("hidden");$("sourceEditor").scrollIntoView({behavior:"smooth"})}
@@ -226,6 +240,59 @@ export default {
   if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   if(path==="/api/admin/collect-stackexchange"&&method==="POST"){
+    try {
+     const sourceName="Stack Overflow - Official API";
+     let source=await env.DB.prepare("SELECT id,config FROM sources WHERE name=? AND platform=? LIMIT 1").bind(sourceName,"Stack Exchange").first();
+     if(!source){
+      const inserted=await env.DB.prepare("INSERT INTO sources (name,platform,source_url,source_type,is_active,config) VALUES (?,?,?,?,?,?)").bind(sourceName,"Stack Exchange","https://api.stackexchange.com/2.3/questions","api",1,JSON.stringify({site:"stackoverflow"})).run();
+      source=await env.DB.prepare("SELECT id,config FROM sources WHERE id=?").bind(inserted.meta.last_row_id).first();
+     }
+     if(!source) return json({success:false,error:"Unable to initialize Stack Overflow source"},500,{"Cache-Control":"no-store"});
+     let config={};
+     try{config=JSON.parse(source.config||"{}")}catch{config={}}
+     const now=Math.floor(Date.now()/1000);
+     if(Number(config.backoff_until)>now) return json({success:false,error:"Stack Exchange API backoff is active until "+new Date(Number(config.backoff_until)*1000).toISOString()},429,{"Cache-Control":"no-store"});
+     const fromdate=Number.isInteger(config.last_collected_at)?config.last_collected_at:now-7*86400;
+     const apiUrl=new URL("https://api.stackexchange.com/2.3/questions");
+     apiUrl.searchParams.set("site","stackoverflow");
+     apiUrl.searchParams.set("order","desc");
+     apiUrl.searchParams.set("sort","creation");
+     apiUrl.searchParams.set("pagesize","50");
+     apiUrl.searchParams.set("fromdate",String(fromdate));
+     const response=await fetch(apiUrl.toString(),{headers:{"Accept":"application/json","User-Agent":"GlobalToolRadar/1.0 (public question metadata collector)"}});
+     if(!response.ok) return json({success:false,error:"Stack Exchange API returned HTTP "+response.status},502,{"Cache-Control":"no-store"});
+     const payload=await response.json();
+     if(payload.error_id) return json({success:false,error:"Stack Exchange API error: "+String(payload.error_name||payload.error_message||payload.error_id)},502,{"Cache-Control":"no-store"});
+     if(Number(payload.backoff)>0){config.backoff_until=now+Number(payload.backoff);await env.DB.prepare("UPDATE sources SET config=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(config),source.id).run();return json({success:false,error:"Stack Exchange API requested a backoff. Retry after "+new Date(config.backoff_until*1000).toISOString()},429,{"Cache-Control":"no-store"});}
+     const items=Array.isArray(payload.items)?payload.items:[];
+     let insertedCount=0,duplicates=0,maxCreation=Number(config.last_collected_at)||0;
+     for(const item of items){
+      if(!Number.isInteger(item.question_id)||!item.title||!item.link) continue;
+      const exists=await env.DB.prepare("SELECT id FROM raw_items WHERE source_id=? AND external_id=? LIMIT 1").bind(source.id,"stackoverflow:"+item.question_id).first();
+      if(exists){duplicates++;maxCreation=Math.max(maxCreation,Number(item.creation_date)||0);continue;}
+      const created=Number(item.creation_date)||now;
+      const license=created>=1525219200?"CC BY-SA 4.0":(created>=1302220800?"CC BY-SA 3.0":"CC BY-SA 2.5");
+      const owner=item.owner||{};
+      const tags=Array.isArray(item.tags)?item.tags:[];
+      const content=["Tags: "+tags.join(", "),"Score: "+Number(item.score||0),"Answers: "+Number(item.answer_count||0),"Answered: "+(item.is_answered?"yes":"no")].join("\n");
+      const metadata={test_data:false,platform:"Stack Exchange",site:"stackoverflow",question_id:item.question_id,question_url:item.link,author_name:owner.display_name||"Unknown",author_profile_url:owner.link||null,tags,score:Number(item.score||0),answer_count:Number(item.answer_count||0),is_answered:Boolean(item.is_answered),license,attribution_required:true,attribution_text:"Content from Stack Overflow; question by "+(owner.display_name||"Unknown")+", licensed under "+license+".",api:"Stack Exchange API v2.3"};
+      await env.DB.prepare("INSERT INTO raw_items (source_id,external_id,title,content,item_url,author,published_at,collected_at,metadata,processing_status) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(source.id,"stackoverflow:"+item.question_id,String(item.title).slice(0,1000),content,item.link,String(owner.display_name||"").slice(0,250),new Date(created*1000).toISOString(),new Date().toISOString(),JSON.stringify(metadata),"pending").run();
+      insertedCount++;
+      maxCreation=Math.max(maxCreation,created);
+     }
+     config.site="stackoverflow";
+     config.last_collected_at=maxCreation||now;
+     config.last_collection_finished_at=now;
+     config.last_quota_remaining=Number.isFinite(Number(payload.quota_remaining))?Number(payload.quota_remaining):null;
+     delete config.backoff_until;
+     await env.DB.prepare("UPDATE sources SET config=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(config),source.id).run();
+     return json({success:true,found:items.length,inserted:insertedCount,duplicates,quota_remaining:payload.quota_remaining??null,has_more:Boolean(payload.has_more),source_id:source.id},200,{"Cache-Control":"no-store"});
+    } catch(e) {
+     console.error("Stack Exchange collection error:",e);
+     return json({success:false,error:"Unable to collect Stack Overflow questions"},500,{"Cache-Control":"no-store"});
+    }
+   }
    if(path==="/api/admin/process-pending"&&method==="POST"){
     try {
      const pending = await env.DB.prepare(
