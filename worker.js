@@ -56,6 +56,52 @@ function isSameOrigin(request) {
 async function requireAdmin(request, env) {
   return verifySession(request, env.AUTH_SECRET || "");
 }
+
+function classifyDemoItem(item) {
+  const text = `${item.title || ""} ${item.content || ""}`.toLowerCase();
+
+  if (/\\b(email|inbox|email management|email reply|repetitive replies)\\b/.test(text)) {
+    return {
+      title: "AI-assisted email management",
+      description: "A rule-generated demo opportunity based on a sample item describing repetitive email management work.",
+      category: "Productivity",
+      problem: "Managing repetitive email messages and replies takes too much time.",
+      target_audience: "Small business owners and knowledge workers",
+      frequency_score: 70,
+      demand_score: 75,
+      urgency_score: 60,
+    };
+  }
+
+  if (/\\b(pdf|document|merge pdf|extract text|convert document)\\b/.test(text)) {
+    return {
+      title: "Simplified PDF document processing",
+      description: "A rule-generated demo opportunity based on a sample item describing PDF and document-processing difficulties.",
+      category: "Document Tools",
+      problem: "Common PDF tasks such as converting, merging, and extracting information can be cumbersome.",
+      target_audience: "Students, office workers, and small businesses",
+      frequency_score: 65,
+      demand_score: 75,
+      urgency_score: 65,
+    };
+  }
+
+  if (/\\b(task|tasks|synchroni[sz]e|cross[- ]platform|multiple apps|app integration)\\b/.test(text)) {
+    return {
+      title: "Cross-platform task management",
+      description: "A rule-generated demo opportunity based on a sample item describing task synchronization across applications.",
+      category: "Productivity",
+      problem: "Keeping tasks synchronized across multiple applications and platforms is difficult.",
+      target_audience: "Remote teams and productivity-focused professionals",
+      frequency_score: 65,
+      demand_score: 70,
+      urgency_score: 55,
+    };
+  }
+
+  return null;
+}
+
 function adminPage() {
 return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -86,7 +132,8 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <div><label>Active</label><select name="is_active"><option value="1">Enabled</option><option value="0">Disabled</option></select></div>
 <p id="sourceFormMsg" class="msg"></p><button type="submit">Save Source</button><button type="button" id="cancelSource" class="secondary">Cancel</button></form></section>
 </section>
-<section class="card panel"><header><h2>Needs Management</h2><button id="newNeed">+ Add Need</button></header>
+<section class="card panel"><header><h2>Needs Management</h2><div><button id="processDemo" class="secondary">Process Pending Demo Items</button><button id="newNeed">+ Add Need</button></div></header>
+<p id="processMsg" class="msg"></p>
 <div class="row"><div><label>Filter by status</label><select id="statusFilter"><option value="">All statuses</option><option>new</option><option>reviewing</option><option>validated</option><option>published</option><option>rejected</option></select></div>
 <div><label>Search</label><input id="search" placeholder="Search title or description"></div></div>
 <p id="listMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Need</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="needsBody"></tbody></table></div>
@@ -125,6 +172,24 @@ async function loadNeeds(){try{$("listMsg").textContent="Loading...";const p=new
 $("needsBody").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{if(b.dataset.edit){const d=await api("/api/admin/needs/"+b.dataset.edit);openEditor(d.data)}if(b.dataset.publish||b.dataset.unpublish){const id=b.dataset.publish||b.dataset.unpublish;await api("/api/admin/needs/"+id,{method:"PATCH",body:JSON.stringify({status:b.dataset.publish?"published":"reviewing"})});await loadAll()}}catch(err){$("listMsg").textContent=err.message}});
 function openEditor(n={}){const f=$("needForm");f.reset();f.elements.id.value=n.id||"";for(const k of ["title","description","category","target_audience","problem","frequency_score","demand_score","urgency_score","status"])f.elements[k].value=n[k]??(k==="status"?"new":"");$("editorTitle").textContent=n.id?"Edit Need #"+n.id:"Add Need";$("editor").classList.remove("hidden");$("editor").scrollIntoView({behavior:"smooth"})}
 $("needForm").addEventListener("submit",async e=>{e.preventDefault();const f=e.target;const body={};for(const k of ["title","description","category","target_audience","problem","status"])body[k]=f.elements[k].value;for(const k of ["frequency_score","demand_score","urgency_score"])body[k]=Number(f.elements[k].value||0);try{$("formMsg").textContent="Saving...";const id=f.elements.id.value;await api(id?"/api/admin/needs/"+id:"/api/admin/needs",{method:id?"PATCH":"POST",body:JSON.stringify(body)});$("formMsg").textContent="Saved."; $("editor").classList.add("hidden");await loadAll()}catch(err){$("formMsg").textContent=err.message}});
+$("processDemo").addEventListener("click", async () => {
+  const button = $("processDemo");
+  if (!confirm("Process pending DEMO test items only? Real collected items will not be processed.")) return;
+  button.disabled = true;
+  $("processMsg").textContent = "Processing demo items...";
+  try {
+    const result = await api("/api/admin/process-pending", {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+    $("processMsg").textContent = `Finished. Processed: ${result.processed || 0}, Failed: ${result.failed || 0}, Skipped: ${result.skipped || 0}.`;
+    await loadAll();
+  } catch (error) {
+    $("processMsg").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 checkSession();
 </script></body></html>`;
 }
@@ -136,7 +201,7 @@ export default {
  async fetch(request,env) {
   const url=new URL(request.url), path=url.pathname, method=request.method;
   if(method==="OPTIONS") return new Response(null,{status:204,headers:corsHeaders});
-  if(path==="/"&&method==="GET") return json({success:true,service:"Global Tool Radar API",status:"running",version:"2.2.0"});
+  if(path==="/"&&method==="GET") return json({success:true,service:"Global Tool Radar API",status:"running",version:"2.3.0"});
   if((path==="/admin"||path==="/admin.html")&&method==="GET") return new Response(adminPage(),{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"same-origin"}});
   if(path==="/api/admin/login"&&method==="POST"){
    if(!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
@@ -154,6 +219,51 @@ export default {
   if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   if(path==="/api/admin/process-pending"&&method==="POST"){
+    try {
+     const pending = await env.DB.prepare(
+      "SELECT id,title,content,metadata FROM raw_items WHERE processing_status='pending' AND json_valid(metadata) AND json_extract(metadata,'$.test_data')=1 ORDER BY id ASC LIMIT 50"
+     ).all();
+     let processed=0,failed=0,skipped=0;
+     for (const item of pending.results || []) {
+      try {
+       const existing = await env.DB.prepare("SELECT id FROM needs WHERE raw_item_id=? LIMIT 1").bind(item.id).first();
+       if (existing) {
+        await env.DB.prepare("UPDATE raw_items SET processing_status='processed' WHERE id=?").bind(item.id).run();
+        skipped++;
+        continue;
+       }
+       const classified = classifyDemoItem(item);
+       if (!classified) {
+        await env.DB.prepare("UPDATE raw_items SET processing_status='skipped' WHERE id=?").bind(item.id).run();
+        skipped++;
+        continue;
+       }
+       await env.DB.prepare(
+        "INSERT INTO needs (raw_item_id,title,description,category,problem,target_audience,frequency_score,demand_score,urgency_score,status) VALUES (?,?,?,?,?,?,?,?,?,?)"
+       ).bind(
+        item.id, classified.title, classified.description, classified.category,
+        classified.problem, classified.target_audience, classified.frequency_score,
+        classified.demand_score, classified.urgency_score, "reviewing"
+       ).run();
+       await env.DB.prepare("UPDATE raw_items SET processing_status='processed' WHERE id=?").bind(item.id).run();
+       processed++;
+      } catch (itemError) {
+       console.error("Demo item processing failed:", item.id, itemError);
+       try {
+        await env.DB.prepare("UPDATE raw_items SET processing_status='failed' WHERE id=?").bind(item.id).run();
+       } catch (statusError) {
+        console.error("Unable to mark demo item failed:", item.id, statusError);
+       }
+       failed++;
+      }
+     }
+     return json({success:true,found:(pending.results||[]).length,processed,failed,skipped},200,{"Cache-Control":"no-store"});
+    } catch(e) {
+     console.error("Demo processing error:",e);
+     return json({success:false,error:"Unable to process demo items"},500,{"Cache-Control":"no-store"});
+    }
+   }
    if(path==="/api/admin/overview"&&method==="GET"){
     try{const names=["sources","raw_items","needs","opportunities","trends","collection_runs"];const counts={};for(const name of names){const r=await env.DB.prepare("SELECT COUNT(*) AS n FROM "+name).first();counts[name]=r?.n||0}
      const statuses=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM needs GROUP BY status").all();return json({success:true,counts,need_statuses:statuses.results},200,{"Cache-Control":"no-store"});
