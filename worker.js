@@ -167,7 +167,7 @@ $("collectStackOverflow").addEventListener("click", async () => {
   $("collectionMsg").textContent = "Collecting recent public questions from Stack Overflow...";
   try {
     const result = await api("/api/admin/collect-stackexchange", { method: "POST", body: JSON.stringify({}) });
-    $("collectionMsg").textContent = "Collection complete. Retrieved: " + Number(result.found || 0) + ", inserted: " + Number(result.inserted || 0) + ", duplicates: " + Number(result.duplicates || 0) + ". API quota remaining: " + (result.quota_remaining ?? "not reported") + ".";
+    $("collectionMsg").textContent = "Collection complete. Retrieved: " + Number(result.found || 0) + ", inserted: " + Number(result.inserted || 0) + ", duplicates: " + Number(result.duplicates || 0) + ". API quota remaining: " + (result.quota_remaining ?? "not reported") + "." + (result.has_more ? " More results are available; this run is limited to the first 50." : "");
     await loadAll();
   } catch (error) {
     $("collectionMsg").textContent = error.message;
