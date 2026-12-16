@@ -60,7 +60,7 @@ async function requireAdmin(request, env) {
 function classifyDemoItem(item) {
   const text = `${item.title || ""} ${item.content || ""}`.toLowerCase();
 
-  if (/\\b(email|inbox|email management|email reply|repetitive replies)\\b/.test(text)) {
+  if (/\b(email|inbox|email management|email reply|repetitive replies)\b/.test(text)) {
     return {
       title: "AI-assisted email management",
       description: "A rule-generated demo opportunity based on a sample item describing repetitive email management work.",
@@ -73,7 +73,7 @@ function classifyDemoItem(item) {
     };
   }
 
-  if (/\\b(pdf|document|merge pdf|extract text|convert document)\\b/.test(text)) {
+  if (/\b(pdf|document|merge pdf|extract text|convert document)\b/.test(text)) {
     return {
       title: "Simplified PDF document processing",
       description: "A rule-generated demo opportunity based on a sample item describing PDF and document-processing difficulties.",
@@ -86,7 +86,7 @@ function classifyDemoItem(item) {
     };
   }
 
-  if (/\\b(task|tasks|synchroni[sz]e|cross[- ]platform|multiple apps|app integration)\\b/.test(text)) {
+  if (/\b(task|tasks|synchroni[sz]e|cross[- ]platform|multiple apps|app integration)\b/.test(text)) {
     return {
       title: "Cross-platform task management",
       description: "A rule-generated demo opportunity based on a sample item describing task synchronization across applications.",
