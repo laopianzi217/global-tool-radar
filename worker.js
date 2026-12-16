@@ -151,7 +151,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 </section></main>
 <script>
 const $=id=>document.getElementById(id);
-async function api(path,options={}){const r=await fetch(path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed");return d}
+async function api(path,options={}){const r=await fetch(path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json();if(!r.ok)throw new Error((d.error||"Request failed")+(d.api_error_detail?" | API detail: "+d.api_error_detail:""));return d}
 function showApp(){ $("login").classList.add("hidden");$("app").classList.remove("hidden");loadAll() }
 function showLogin(){ $("app").classList.add("hidden");$("login").classList.remove("hidden") }
 async function checkSession(){try{const s=await api("/api/admin/session");if(s.authenticated)showApp()}catch{}}
