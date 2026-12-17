@@ -111,7 +111,7 @@ function classifyRealDemandItem(item) {
   const labels = Array.isArray(metadata.labels) ? metadata.labels.join(" ").toLowerCase() : "";
   const text = [title, content, labels].join(" ").slice(0, 5000);
   const categories = [
-    ["email_communication", /\b(email|inbox|imap|smtp|caldav|carddav|mailbox|sieve|smime|tnef|mapi)\b/],
+    ["email_communication", /\b(email|inbox|imap|smtp|caldav|carddav|mailbox|sieve|managesieve|out-of-office|smime|tnef|mapi)\b/],
     ["document_tools", /\b(pdf|document|docx|ocr|scan|scanning|stirling)\b/],
     ["task_management", /\b(task|tasks|todo|to-do|kanban|pomodoro|habit|calendar event|recurring event|time blocking|vikunja|super productivity)\b/],
     ["automation_ai", /\b(workflow|automation|n8n|agent|mcp|llm|ai assistant)\b/],
@@ -126,7 +126,7 @@ function classifyRealDemandItem(item) {
   const lowSignal = /\b(translation|translate|typo|documentation typo|chore|housekeeping|ci pipeline|github actions)\b/i.test(title);
   const featureSignal = /\b(support|add|ability|feature request|enhancement|implement|allow|option|would like|please add|can you add|possibility)\b/i.test(title);
   const problemSignal = /\b(fail(?:s|ed|ure)?|does not|doesn't|cannot|can't|unable|broken|missing|wrong|incorrect|not work|not working|not persist|ignore[sd]?|omit[sd]?|shift(?:s|ed)?|crash(?:es|ed)?|error|issue|keeps? on|unexpected|returns? only)\b/i.test(title);
-  const technicalSignal = /\b(typeerror|deprecation|parse(?:r|ing)?|token(?:s|ization)?|header(?:s)?|attribute|destructur(?:e|ing)|stack trace|exception|php 9|postgres schema)\b/i.test(title);
+  const technicalSignal = /\b(typeerror|deprecation|parse(?:r|ing)?|token(?:s|ization)?|header(?:s)?|attribute|destructur(?:e|ing)|stack trace|exception|php 9|postgres schema|(?:\w+_){1,}\w+)\b/i.test(title);
   let signalType = "low_relevance";
   let reason = "No clear end-user problem or feature-request signal was found in the title.";
   let confidence = 0.55;
