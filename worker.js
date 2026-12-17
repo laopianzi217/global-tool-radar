@@ -414,7 +414,7 @@ export default {
    }
    if(path==="/api/admin/needs"&&method==="POST"){
     try{const b=await request.json();if(typeof b.title!=="string"||!b.title.trim()||b.title.length>250)return json({success:false,error:"A title of 1–250 characters is required"},400);
-     const status=NEED_STATUSES.includes(b.status)?b.status:"new";const score=k=>Number.isFinite(Number(b[k]))?Math.max(0,Math.min(100,Number(b[k]))):0;
+     const status="new";const score=k=>Number.isFinite(Number(b[k]))?Math.max(0,Math.min(100,Number(b[k]))):0;
      const r=await env.DB.prepare("INSERT INTO needs (title,description,category,problem,target_audience,frequency_score,demand_score,urgency_score,status) VALUES (?,?,?,?,?,?,?,?,?)").bind(b.title.trim(),String(b.description||"").slice(0,10000),String(b.category||"").slice(0,120),String(b.problem||"").slice(0,10000),String(b.target_audience||"").slice(0,250),score("frequency_score"),score("demand_score"),score("urgency_score"),status).run();
      return json({success:true,id:r.meta?.last_row_id},201,{"Cache-Control":"no-store"});
     }catch(e){console.error(e);return json({success:false,error:"Unable to create need"},500)}
