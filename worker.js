@@ -419,6 +419,40 @@ export default {
      return json({success:true,id:r.meta?.last_row_id},201,{"Cache-Control":"no-store"});
     }catch(e){console.error(e);return json({success:false,error:"Unable to create need"},500)}
    }
+   const createOpportunityMatch=path.match(/^\/api\/admin\/needs\/(\d+)\/opportunity$/);
+   if(createOpportunityMatch&&method==="POST"){
+    try{
+     const needId=Number(createOpportunityMatch[1]);
+     const need=await env.DB.prepare("SELECT n.id,n.title,n.description,n.status,n.raw_item_id,r.metadata AS raw_metadata,r.review_status AS raw_review_status FROM needs n LEFT JOIN raw_items r ON r.id=n.raw_item_id WHERE n.id=?").bind(needId).first();
+     if(!need)return json({success:false,error:"Need not found"},404);
+     if(need.status!=="validated")return json({success:false,error:"Only validated Needs can create an Opportunity"},409);
+     if(need.raw_item_id!==null&&need.raw_item_id!==undefined){
+      let meta={};try{meta=need.raw_metadata?JSON.parse(need.raw_metadata):{}}catch{}
+      if(meta.test_data===true||meta.test_data===1)return json({success:false,error:"DEMO-derived Needs cannot create real Opportunities"},403);
+      if(need.raw_review_status!=="accepted")return json({success:false,error:"The source Raw Item must remain accepted"},409);
+     }
+     const existing=await env.DB.prepare("SELECT id FROM opportunities WHERE need_id=? LIMIT 1").bind(needId).first();
+     if(existing)return json({success:true,id:existing.id,already_exists:true},200,{"Cache-Control":"no-store"});
+     const score=Number((100/3).toFixed(2));
+     const result=await env.DB.prepare("INSERT INTO opportunities (need_id,title,description,product_type,target_market,competition_score,feasibility_score,monetization_score,opportunity_score,recommendation,status) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(needId,need.title,need.description||"","","",0,0,0,score,"","draft").run();
+     return json({success:true,id:result.meta?.last_row_id,status:"draft"},201,{"Cache-Control":"no-store"});
+    }catch(e){console.error("Opportunity creation failed:",e);return json({success:false,error:"Unable to create Opportunity draft"},500)}
+   }
+   if(path==="/api/admin/opportunities"&&method==="GET"){
+    try{const status=url.searchParams.get("status")||"",q=(url.searchParams.get("q")||"").slice(0,150);if(status&&!["draft","reviewing","approved","rejected"].includes(status))return json({success:false,error:"Invalid Opportunity status"},400);let sql="SELECT o.*,n.title AS need_title FROM opportunities o LEFT JOIN needs n ON n.id=o.need_id WHERE 1=1",args=[];if(status){sql+=" AND o.status=?";args.push(status)}if(q){sql+=" AND (o.title LIKE ? OR o.description LIKE ? OR n.title LIKE ?)";args.push("%"+q+"%","%"+q+"%","%"+q+"%")}sql+=" ORDER BY o.created_at DESC,o.id DESC LIMIT 200";const r=await env.DB.prepare(sql).bind(...args).all();return json({success:true,data:r.results},200,{"Cache-Control":"no-store"})}catch(e){console.error(e);return json({success:false,error:"Unable to retrieve Opportunities"},500)}
+   }
+   const opportunityMatch=path.match(/^\/api\/admin\/opportunities\/(\d+)$/);
+   if(opportunityMatch&&method==="GET"){try{const r=await env.DB.prepare("SELECT o.*,n.title AS need_title FROM opportunities o LEFT JOIN needs n ON n.id=o.need_id WHERE o.id=?").bind(Number(opportunityMatch[1])).first();return r?json({success:true,data:r},200,{"Cache-Control":"no-store"}):json({success:false,error:"Opportunity not found"},404)}catch(e){console.error(e);return json({success:false,error:"Unable to retrieve Opportunity"},500)}}
+   if(opportunityMatch&&method==="PATCH"){
+    try{const id=Number(opportunityMatch[1]),b=await request.json(),allowed=["title","description","product_type","target_market","competition_score","feasibility_score","monetization_score","recommendation","status"],sets=[],args=[];const statusValues=["draft","reviewing","approved","rejected"];
+     for(const k of allowed){if(!(k in b))continue;let v=b[k];if(k==="title"){if(typeof v!=="string"||!v.trim()||v.length>250)return json({success:false,error:"Invalid Opportunity title"},400);v=v.trim()}if(k==="status"&&!statusValues.includes(v))return json({success:false,error:"Invalid Opportunity status"},400);if(["description","recommendation"].includes(k))v=String(v||"").slice(0,10000);if(k==="product_type")v=String(v||"").slice(0,120);if(k==="target_market")v=String(v||"").slice(0,250);if(["competition_score","feasibility_score","monetization_score"].includes(k)){v=Number(v);if(!Number.isFinite(v)||v<0||v>100)return json({success:false,error:k+" must be between 0 and 100"},400)}sets.push(k+"=?");args.push(v)}
+     if(!sets.length)return json({success:false,error:"No valid fields supplied"},400);
+     const existing=await env.DB.prepare("SELECT id FROM opportunities WHERE id=?").bind(id).first();if(!existing)return json({success:false,error:"Opportunity not found"},404);
+     const currentScores=await env.DB.prepare("SELECT competition_score,feasibility_score,monetization_score FROM opportunities WHERE id=?").bind(id).first();const values={competition_score:Number(currentScores.competition_score),feasibility_score:Number(currentScores.feasibility_score),monetization_score:Number(currentScores.monetization_score)};for(const k of Object.keys(values)){if(k in b)values[k]=Number(b[k])}
+     const opportunityScore=Number((((100-values.competition_score)+values.feasibility_score+values.monetization_score)/3).toFixed(2));sets.push("opportunity_score=?");args.push(opportunityScore);sets.push("updated_at=CURRENT_TIMESTAMP");args.push(id);
+     await env.DB.prepare("UPDATE opportunities SET "+sets.join(",")+" WHERE id=?").bind(...args).run();return json({success:true,id,opportunity_score:opportunityScore},200,{"Cache-Control":"no-store"})
+    }catch(e){console.error(e);return json({success:false,error:"Unable to update Opportunity"},500)}
+   }
    const match=path.match(/^\/api\/admin\/needs\/(\d+)$/);
    if(match&&method==="GET"){const r=await env.DB.prepare("SELECT * FROM needs WHERE id=?").bind(Number(match[1])).first();return r?json({success:true,data:r},200,{"Cache-Control":"no-store"}):json({success:false,error:"Need not found"},404)}
    if(match&&method==="PATCH"){
