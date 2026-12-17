@@ -122,8 +122,8 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <button id="loginBtn" type="submit">Sign In</button></form><p id="loginMsg" class="msg"></p><a href="/" class="muted">Back to public website</a></section>
 <section id="app" class="hidden"><header><div><h1>Global Tool Radar</h1><p class="muted">Private Management Console</p></div><button id="logout" class="secondary">Sign Out</button></header>
 <div id="stats" class="grid"></div>
-<section class="card panel"><header><h2>Sources Management</h2><div><button id="collectStackOverflow" class="secondary">Collect Stack Overflow</button><button id="newSource">+ Add Source</button></div></header>
-<p id="sourceMsg" class="msg"></p><p id="collectionMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Source</th><th>Platform</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody id="sourcesBody"></tbody></table></div>
+<section class="card panel"><header><h2>Sources Management</h2><div><button id="collectStackOverflow" class="secondary">Collect Stack Overflow</button><button id="collectGitHubIssues" class="secondary">Collect GitHub Issues</button><button id="newSource">+ Add Source</button></div></header>
+<p class="muted">GitHub Issues collection uses an explicit repository allowlist. Edit the GitHub Issues source configuration as JSON, for example: {"repositories":["owner/repo"]}. Up to 5 repositories and 50 recent Issues per repository per run. Issue bodies are not stored.</p><p id="sourceMsg" class="msg"></p><p id="collectionMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Source</th><th>Platform</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody id="sourcesBody"></tbody></table></div>
 <section id="sourceEditor" class="card panel hidden"><h3 id="sourceEditorTitle">Add Source</h3><form id="sourceForm"><input type="hidden" name="id">
 <label>Name</label><input name="name" maxlength="200" required>
 <div class="row"><div><label>Platform</label><input name="platform" maxlength="100" placeholder="e.g. Reddit" required></div><div><label>Source type</label><select name="source_type"><option value="website">Website</option><option value="rss">RSS</option><option value="api">API</option><option value="forum">Forum</option><option value="social">Social</option><option value="other">Other</option></select></div></div>
@@ -189,6 +189,20 @@ $("collectStackOverflow").addEventListener("click", async () => {
   try {
     const result = await api("/api/admin/collect-stackexchange", { method: "POST", body: JSON.stringify({}) });
     $("collectionMsg").textContent = "Collection complete. Retrieved: " + Number(result.found || 0) + ", inserted: " + Number(result.inserted || 0) + ", duplicates: " + Number(result.duplicates || 0) + ". API quota remaining: " + (result.quota_remaining ?? "not reported") + "." + (result.has_more ? " More results are available; this run is limited to the first 50." : "");
+    await loadAll();
+  } catch (error) {
+    $("collectionMsg").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+$("collectGitHubIssues").addEventListener("click", async () => {
+  const button = $("collectGitHubIssues");
+  button.disabled = true;
+  $("collectionMsg").textContent = "Collecting recent public GitHub Issues from configured repositories...";
+  try {
+    const result = await api("/api/admin/collect-github-issues", { method: "POST", body: JSON.stringify({}) });
+    $("collectionMsg").textContent = "GitHub collection complete. Repositories: " + Number(result.repositories || 0) + ", retrieved: " + Number(result.found || 0) + ", inserted: " + Number(result.inserted || 0) + ", duplicates: " + Number(result.duplicates || 0) + ". " + (result.has_more ? "More results exist beyond the 50-item per-repository sample." : "No additional page was reported.") + " Public unauthenticated API quota remaining: " + (result.rate_limit_remaining ?? "not reported") + ".";
     await loadAll();
   } catch (error) {
     $("collectionMsg").textContent = error.message;
@@ -267,6 +281,65 @@ export default {
   if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   if(path==="/api/admin/collect-github-issues"&&method==="POST"){
+    try{
+     const sourceName="GitHub Issues - Official API";
+     let source=await env.DB.prepare("SELECT id,config FROM sources WHERE name=? AND platform=? LIMIT 1").bind(sourceName,"GitHub").first();
+     if(!source){
+      const inserted=await env.DB.prepare("INSERT INTO sources (name,platform,source_url,source_type,is_active,config) VALUES (?,?,?,?,?,?)").bind(sourceName,"GitHub","https://api.github.com/repos","api",1,JSON.stringify({repositories:[]})).run();
+      source=await env.DB.prepare("SELECT id,config FROM sources WHERE id=?").bind(inserted.meta.last_row_id).first();
+     }
+     if(!source)return json({success:false,error:"Unable to initialize GitHub Issues source"},500,{"Cache-Control":"no-store"});
+     let config={};try{config=JSON.parse(source.config||"{}")}catch{config={}}
+     const repositories=Array.isArray(config.repositories)?[...new Set(config.repositories.map(x=>String(x||"").trim().toLowerCase()).filter(Boolean))]:[];
+     if(!repositories.length)return json({success:false,error:'GitHub source is ready but no repositories are configured. Edit its Configuration JSON to {"repositories":["owner/repo"]}; use up to 5 public repositories.'},400,{"Cache-Control":"no-store"});
+     if(repositories.length>5||repositories.some(x=>!/^[-a-z0-9_.]+\/[-a-z0-9_.]+$/i.test(x)))return json({success:false,error:"Configure 1–5 valid public repository names in owner/repo format."},400,{"Cache-Control":"no-store"});
+     const now=new Date(),nowIso=now.toISOString();
+     const since=config.last_collected_at&&Number.isFinite(Date.parse(config.last_collected_at))?new Date(config.last_collected_at):new Date(now.getTime()-7*86400000);
+     let found=0,insertedCount=0,duplicates=0,hasMore=false,rateRemaining=null;
+     for(const repository of repositories){
+      const apiUrl=new URL("https://api.github.com/repos/"+repository+"/issues");
+      apiUrl.searchParams.set("state","all");
+      apiUrl.searchParams.set("sort","updated");
+      apiUrl.searchParams.set("direction","desc");
+      apiUrl.searchParams.set("per_page","50");
+      apiUrl.searchParams.set("since",since.toISOString());
+      const response=await fetch(apiUrl.toString(),{headers:{"Accept":"application/vnd.github+json","User-Agent":"GlobalToolRadar/1.0 (public issue metadata collector)","X-GitHub-Api-Version":"2022-11-28"}});
+      rateRemaining=response.headers.get("x-ratelimit-remaining")??rateRemaining;
+      if(!response.ok){
+       const detail=(await response.text()).slice(0,1200);
+       const limited=response.status===429||(response.status===403&&(response.headers.get("x-ratelimit-remaining")==="0"||response.headers.has("retry-after")||/rate limit|secondary rate limit|abuse detection/i.test(detail)));
+       return json({success:false,error:limited?"GitHub API rate limit reached; stop collection and wait for the reset.":"GitHub API returned HTTP "+response.status,api_error_detail:detail,rate_limit_remaining:rateRemaining,rate_limit_reset:response.headers.get("x-ratelimit-reset")},limited?429:502,{"Cache-Control":"no-store"});
+      }
+      const items=await response.json();
+      if(!Array.isArray(items))return json({success:false,error:"GitHub API returned an unexpected response"},502,{"Cache-Control":"no-store"});
+      found+=items.length;
+      if(/rel="next"/.test(response.headers.get("Link")||""))hasMore=true;
+      for(const item of items){
+       if(item.pull_request||!Number.isInteger(item.id)||!Number.isInteger(item.number)||!item.title||!item.html_url)continue;
+       const externalId="github:"+repository+"#"+item.number;
+       const exists=await env.DB.prepare("SELECT id FROM raw_items WHERE source_id=? AND external_id=? LIMIT 1").bind(source.id,externalId).first();
+       if(exists){duplicates++;continue;}
+       const user=item.user||{},labels=Array.isArray(item.labels)?item.labels.map(x=>typeof x==="string"?x:String(x?.name||"")).filter(Boolean):[];
+       const metadata={test_data:false,platform:"GitHub",repository,issue_id:item.id,issue_number:item.number,issue_url:item.html_url,author_login:user.login||"Unknown",author_profile_url:user.html_url||null,updated_at:item.updated_at||null,state:item.state||"unknown",labels,comment_count:Number(item.comments||0),api:"GitHub REST API 2022-11-28",attribution_required:true,attribution_text:"GitHub Issue from "+repository+"; original issue and author linked in source metadata.",content_rights_note:"Issue body was not collected. A repository code license does not automatically establish a license for issue text; link to the original issue and obtain permission or a clear license before reproducing user-generated text."};
+       const summary=["Repository: "+repository,"Issue: #"+item.number,"State: "+String(item.state||"unknown"),"Labels: "+labels.join(", "),"Comments: "+Number(item.comments||0)].join("\n");
+       await env.DB.prepare("INSERT INTO raw_items (source_id,external_id,title,content,item_url,author,published_at,collected_at,metadata,processing_status) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(source.id,externalId,String(item.title).slice(0,1000),summary,item.html_url,String(user.login||"").slice(0,250),item.created_at||nowIso,nowIso,JSON.stringify(metadata),"pending").run();
+       insertedCount++;
+      }
+     }
+     config.repositories=repositories;
+     config.last_collected_at=nowIso;
+     config.last_collection_finished_at=nowIso;
+     config.last_found=found;
+     config.last_inserted=insertedCount;
+     config.last_rate_limit_remaining=rateRemaining===null?null:Number(rateRemaining);
+     await env.DB.prepare("UPDATE sources SET config=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(config),source.id).run();
+     return json({success:true,repositories:repositories.length,found,inserted:insertedCount,duplicates,has_more:hasMore,rate_limit_remaining:rateRemaining===null?null:Number(rateRemaining),source_id:source.id},200,{"Cache-Control":"no-store"});
+    }catch(e){
+     console.error("GitHub Issues collection error:",e);
+     return json({success:false,error:"Unable to collect GitHub Issues"},500,{"Cache-Control":"no-store"});
+    }
+   }
    if(path==="/api/admin/collect-stackexchange"&&method==="POST"){
     try {
      const sourceName="Stack Overflow - Official API";
