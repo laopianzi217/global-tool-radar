@@ -308,7 +308,7 @@ export default {
       rateRemaining=response.headers.get("x-ratelimit-remaining")??rateRemaining;
       if(!response.ok){
        const detail=(await response.text()).slice(0,1200);
-       const limited=response.status===429||(response.status===403&&(response.headers.get("x-ratelimit-remaining")==="0"||response.headers.has("retry-after")));
+       const limited=response.status===429||(response.status===403&&(response.headers.get("x-ratelimit-remaining")==="0"||response.headers.has("retry-after")||/rate limit|secondary rate limit|abuse detection/i.test(detail)));
        return json({success:false,error:limited?"GitHub API rate limit reached; stop collection and wait for the reset.":"GitHub API returned HTTP "+response.status,api_error_detail:detail,rate_limit_remaining:rateRemaining,rate_limit_reset:response.headers.get("x-ratelimit-reset")},limited?429:502,{"Cache-Control":"no-store"});
       }
       const items=await response.json();
