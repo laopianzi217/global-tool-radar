@@ -155,6 +155,19 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <div class="row"><div><label>Urgency score (0–100)</label><input name="urgency_score" type="number" min="0" max="100" step="0.1"></div>
 <div><label>Status</label><select name="status"><option>new</option><option>reviewing</option><option>validated</option><option>published</option><option>rejected</option></select></div></div>
 <p id="formMsg" class="msg"></p><button type="submit">Save</button><button type="button" id="cancelEdit" class="secondary">Cancel</button></form></section>
+<section class="card panel"><header><h2>Opportunities Management</h2><button id="refreshOpportunities" class="secondary">Refresh</button></header>
+<p class="muted">Internal evaluation only. Approved opportunities are not published automatically.</p>
+<div class="row"><div><label>Filter by status</label><select id="opportunityStatusFilter"><option value="">All statuses</option><option>draft</option><option>reviewing</option><option>approved</option><option>rejected</option></select></div><div><label>Search</label><input id="opportunitySearch" placeholder="Search opportunities"></div></div>
+<p id="opportunityListMsg" class="msg"></p><div class="tablewrap"><table><thead><tr><th>ID</th><th>Opportunity</th><th>Need</th><th>Score</th><th>Status</th><th>Actions</th></tr></thead><tbody id="opportunitiesBody"></tbody></table></div>
+<section id="opportunityEditor" class="card panel hidden"><h3 id="opportunityEditorTitle">Edit Opportunity</h3><form id="opportunityForm"><input type="hidden" name="id">
+<label>Title</label><input name="title" maxlength="250" required>
+<label>Description</label><textarea name="description" rows="3"></textarea>
+<div class="row"><div><label>Product type</label><input name="product_type" maxlength="120"></div><div><label>Target market</label><input name="target_market" maxlength="250"></div></div>
+<div class="row"><div><label>Competition (0–100; higher means more competition)</label><input name="competition_score" type="number" min="0" max="100" step="0.1" required></div><div><label>Feasibility (0–100)</label><input name="feasibility_score" type="number" min="0" max="100" step="0.1" required></div></div>
+<div class="row"><div><label>Monetization potential (0–100)</label><input name="monetization_score" type="number" min="0" max="100" step="0.1" required></div><div><label>Status</label><select name="status"><option>draft</option><option>reviewing</option><option>approved</option><option>rejected</option></select></div></div>
+<p class="muted">Opportunity score = ((100 − Competition) + Feasibility + Monetization) ÷ 3. Internal estimate only; not market validation.</p>
+<label>Recommendation / review notes</label><textarea name="recommendation" rows="3" maxlength="5000"></textarea>
+<p id="opportunityFormMsg" class="msg"></p><button type="submit">Save Opportunity</button><button type="button" id="cancelOpportunity" class="secondary">Cancel</button></form></section></section>
 </section></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -166,9 +179,9 @@ $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginBt
 $("logout").onclick=async()=>{try{await api("/api/admin/logout",{method:"POST"})}finally{showLogin()}};
 $("statusFilter").onchange=loadNeeds;$("search").oninput=()=>{clearTimeout(window.searchDelay);window.searchDelay=setTimeout(loadNeeds,250)};
 $("rawKindFilter").onchange=loadRawItems;$("rawStatusFilter").onchange=loadRawItems;$("rawReviewFilter").onchange=loadRawItems;$("rawSourceFilter").onchange=loadRawItems;$("rawSearch").oninput=()=>{clearTimeout(window.rawSearchDelay);window.rawSearchDelay=setTimeout(loadRawItems,250)};$("refreshRawItems").onclick=loadRawItems;$("closeRawDetail").onclick=()=> $("rawDetail").classList.add("hidden");
-$("newNeed").onclick=()=>openEditor();$("cancelEdit").onclick=()=> $("editor").classList.add("hidden");
+$("newNeed").onclick=()=>openEditor();$("cancelEdit").onclick=()=> $("editor").classList.add("hidden");$("opportunityStatusFilter").onchange=loadOpportunities;$("opportunitySearch").oninput=()=>{clearTimeout(window.opportunitySearchDelay);window.opportunitySearchDelay=setTimeout(loadOpportunities,250)};$("refreshOpportunities").onclick=loadOpportunities;$("cancelOpportunity").onclick=()=> $("opportunityEditor").classList.add("hidden");
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-async function loadAll(){await loadOverview();await loadSources();await loadRawItems();await loadNeeds()}
+async function loadAll(){await loadOverview();await loadSources();await loadRawItems();await loadNeeds();await loadOpportunities()}
 $("collectStackOverflow").addEventListener("click", async () => {
   const button = $("collectStackOverflow");
   button.disabled = true;
