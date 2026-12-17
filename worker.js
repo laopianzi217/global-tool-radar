@@ -407,8 +407,8 @@ export default {
 
    if(path==="/api/admin/needs"&&method==="GET"){
     try{const status=url.searchParams.get("status")||"",q=(url.searchParams.get("q")||"").slice(0,150);let sql="SELECT n.id,n.raw_item_id,n.title,n.description,n.category,n.problem,n.target_audience,n.frequency_score,n.demand_score,n.urgency_score,n.status,n.created_at,n.updated_at,CASE WHEN r.id IS NOT NULL AND json_valid(r.metadata) AND json_extract(r.metadata,'$.test_data')=1 THEN 1 ELSE 0 END AS is_demo FROM needs n LEFT JOIN raw_items r ON r.id=n.raw_item_id WHERE 1=1",args=[];
-     if(status){if(!NEED_STATUSES.includes(status))return json({success:false,error:"Invalid status"},400);sql+=" AND status=?";args.push(status)}
-     if(q){sql+=" AND (title LIKE ? OR description LIKE ?)";args.push("%"+q+"%","%"+q+"%")}
+     if(status){if(!NEED_STATUSES.includes(status))return json({success:false,error:"Invalid status"},400);sql+=" AND n.status=?";args.push(status)}
+     if(q){sql+=" AND (n.title LIKE ? OR n.description LIKE ?)";args.push("%"+q+"%","%"+q+"%")}
      sql+=" ORDER BY created_at DESC,id DESC LIMIT 200";const r=await env.DB.prepare(sql).bind(...args).all();return json({success:true,data:r.results},200,{"Cache-Control":"no-store"});
     }catch(e){console.error(e);return json({success:false,error:"Unable to retrieve needs"},500)}
    }
@@ -434,7 +434,8 @@ export default {
      const existing=await env.DB.prepare("SELECT id FROM opportunities WHERE need_id=? LIMIT 1").bind(needId).first();
      if(existing)return json({success:true,id:existing.id,already_exists:true},200,{"Cache-Control":"no-store"});
      const score=Number((100/3).toFixed(2));
-     const result=await env.DB.prepare("INSERT INTO opportunities (need_id,title,description,product_type,target_market,competition_score,feasibility_score,monetization_score,opportunity_score,recommendation,status) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(needId,need.title,need.description||"","","",0,0,0,score,"","draft").run();
+     const result=await env.DB.prepare("INSERT INTO opportunities (need_id,title,description,product_type,target_market,competition_score,feasibility_score,monetization_score,opportunity_score,recommendation,status) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM opportunities WHERE need_id=?)").bind(needId,need.title,need.description||"","","",0,0,0,score,"","draft",needId).run();
+     if(!result.meta?.changes){const duplicate=await env.DB.prepare("SELECT id FROM opportunities WHERE need_id=? LIMIT 1").bind(needId).first();if(duplicate)return json({success:true,id:duplicate.id,already_exists:true},200,{"Cache-Control":"no-store"});return json({success:false,error:"Unable to create Opportunity for this Need"},409)}
      return json({success:true,id:result.meta?.last_row_id,status:"draft"},201,{"Cache-Control":"no-store"});
     }catch(e){console.error("Opportunity creation failed:",e);return json({success:false,error:"Unable to create Opportunity draft"},500)}
    }
