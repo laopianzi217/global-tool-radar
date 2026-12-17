@@ -133,7 +133,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <p id="sourceFormMsg" class="msg"></p><button type="submit">Save Source</button><button type="button" id="cancelSource" class="secondary">Cancel</button></form></section>
 </section>
 <section class="card panel"><header><h2>Raw Items Management</h2><button id="refreshRawItems" class="secondary">Refresh</button></header>
-<p class="muted">Read-only view. Raw records cannot be edited or deleted here.</p>
+<p class="muted">Original raw records are immutable. Human review metadata is managed separately below.</p>
 <div class="row"><div><label>Data type</label><select id="rawKindFilter"><option value="">All data</option><option value="real">Real data</option><option value="demo">DEMO test data</option></select></div><div><label>Processing status</label><select id="rawStatusFilter"><option value="">All statuses</option><option value="pending">pending</option><option value="processed">processed</option><option value="failed">failed</option></select></div></div>
 <div class="row"><div><label>Source</label><select id="rawSourceFilter"><option value="">All sources</option></select></div><div><label>Search title/content</label><input id="rawSearch" placeholder="Search raw items"></div></div>
 <div><label>Human review status</label><select id="rawReviewFilter"><option value="">All review statuses</option><option value="unreviewed">unreviewed</option><option value="accepted">accepted</option><option value="rejected">rejected</option><option value="duplicate">duplicate</option></select></div>
