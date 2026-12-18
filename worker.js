@@ -163,6 +163,58 @@ function classifyRealDemandItem(item) {
   return { version:"v1", category, signal_type:signalType, confidence:Number(confidence.toFixed(2)), reason, evidence, screened_at:new Date().toISOString(), basis:"title_and_collected_metadata_only" };
 }
 
+
+function autoReviewTokens(value){return [...new Set(String(value||"").toLowerCase().replace(/https?:\/\/\S+/g," ").match(/[a-z0-9]{3,}/g)||[])].filter(x=>!["the","and","for","with","from","that","this","when","then","does","not","are","was","were","has","have","into","after","before","issue","please","would","could","should"].includes(x))}
+function autoReviewSimilarity(a,b){const A=new Set(autoReviewTokens(a)),B=new Set(autoReviewTokens(b));if(!A.size||!B.size)return 0;let n=0;for(const x of A)if(B.has(x))n++;return n/(A.size+B.size-n)}
+async function runRuleBasedAutoReview(env){
+ const batch=await env.DB.prepare("SELECT r.id,r.title,r.content,r.item_url,r.metadata,r.review_status,s.name AS source_name,s.platform FROM raw_items r LEFT JOIN sources s ON s.id=r.source_id WHERE r.review_status='unreviewed' AND (NOT json_valid(r.metadata) OR COALESCE(json_extract(r.metadata,'$.test_data'),0)<>1) AND (NOT json_valid(r.metadata) OR json_extract(r.metadata,'$.auto_review.status') IS NULL OR json_extract(r.metadata,'$.auto_review.status') IN ('retry')) ORDER BY r.id DESC LIMIT 10").all();
+ let processed=0,retry=0,unsupported=0;
+ for(const item of batch.results||[]){
+  let metadata={};try{metadata=item.metadata?JSON.parse(item.metadata):{}}catch{metadata={}}
+  if(metadata.test_data===true||metadata.test_data===1)continue;
+  const checkedAt=new Date().toISOString(),url=String(item.item_url||"");
+  const match=url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)(?:[/?#].*)?$/i);
+  if(String(item.platform||"").toLowerCase()!=="github"||!match){
+   metadata.auto_review={version:"v1",status:"unsupported_source",checked_at:checkedAt,recommendation:"manual_review",confidence:0,reasons:["第一版仅支持可解析的 GitHub Issue URL；未对该来源作有效性判断。"],evidence:[]};
+   await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();unsupported++;continue;
+  }
+  const owner=match[1],repo=match[2],number=match[3],headers={"Accept":"application/vnd.github+json","User-Agent":"GlobalToolRadar/1.0 (rule-based review)","X-GitHub-Api-Version":"2022-11-28"};
+  try{
+   const response=await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/issues/"+number,{headers});
+   if(!response.ok)throw new Error("GitHub API HTTP "+response.status+": "+(await response.text()).slice(0,500));
+   const issue=await response.json();let comments=[];
+   if(Number(issue.comments||0)>0){const cr=await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/issues/"+number+"/comments?per_page=100",{headers});if(!cr.ok)throw new Error("GitHub comments API HTTP "+cr.status+": "+(await cr.text()).slice(0,400));const cj=await cr.json();if(Array.isArray(cj))comments=cj}
+   const body=String(issue.body||"").slice(0,12000),commentText=comments.map(c=>String(c.body||"")).join("\n").slice(0,12000),combined=(String(item.title||"")+" "+body+" "+commentText).toLowerCase();
+   const problem=/\b(bug|broken|fail|failure|does not|doesn't|cannot|can't|unable|incorrect|wrong|missing|not working|regression|crash|error|unexpected|issue)\b/.test(combined);
+   const feature=/\b(feature request|please add|would like|support for|add an option|new feature|enhancement)\b/.test(combined);
+   const maintenance=/\b(dependabot|dependency bump|update dependencies|refactor|lint|formatting|code style|ci pipeline|github actions)\b/.test(String(item.title||"").toLowerCase());
+   const reproduction=/\b(reproduction|steps to reproduce|expected behavior|actual behavior|expected result|actual result|how to reproduce)\b/.test(combined);
+   const version=/\b(version|v\d+\.\d+|build)\b/.test(combined),impact=/\b(user|users|customer|customers|admin|team|workflow|cannot|can't|unable|blocked)\b/.test(combined);
+   const confirmation=comments.some(c=>/\b(same here|confirmed|reproduc|i can reproduce|also affected|me too)\b/i.test(String(c.body||"")));
+   const maintainer=comments.some(c=>c.user?.type==="Bot"||/\b(maintainer|we will|we can|fixed in|released in|will be fixed|merged|implemented)\b/i.test(String(c.body||"")));
+   const fixed=/\b(fixed in|resolved in|merged|patch released|released in|workaround implemented)\b/i.test(combined);
+   const labels=Array.isArray(issue.labels)?issue.labels.map(x=>typeof x==="string"?x:String(x?.name||"")).filter(Boolean):[];
+   let recommendation="manual_review",confidence=0.58;const reasons=[];
+   if(maintenance&&!problem&&!feature){recommendation="rejected";confidence=0.82;reasons.push("标题更符合依赖更新或内部维护事项，未发现明确终端用户问题信号。")}
+   else if(problem||feature){recommendation="accepted";confidence=0.72+(reproduction?0.08:0)+(confirmation?0.06:0)+(impact?0.04:0);reasons.push(problem?"正文或评论包含故障/错误行为信号。":"正文或评论包含明确功能请求信号。")}
+   if(reproduction)reasons.push("发现复现步骤或预期/实际行为描述。");if(version)reasons.push("发现版本或构建信息。");if(impact)reasons.push("发现用户、团队或工作流影响描述。");if(confirmation)reasons.push("评论中有其他用户确认或复现信号。");if(maintainer)reasons.push("评论中存在维护者回应或处理信号。");if(fixed)reasons.push("正文或评论出现修复/合并/发布相关表述，需核对具体证据。");
+   const state=String(issue.state||"unknown");
+   if(state==="closed"&&!fixed){recommendation="manual_review";confidence=Math.min(confidence,0.68);reasons.push("Issue 已关闭，但未找到明确修复证据；不能仅凭 closed 判为无效。")}
+   if(state==="closed"&&fixed)reasons.push("Issue 已关闭且存在修复相关表述；仍需人工确认修复是否实际发布。");
+   const others=await env.DB.prepare("SELECT id,title,item_url FROM raw_items WHERE id<>? AND (NOT json_valid(metadata) OR COALESCE(json_extract(metadata,'$.test_data'),0)<>1) ORDER BY id DESC LIMIT 200").bind(item.id).all();
+   let duplicate=null;for(const other of others.results||[]){if(other.item_url===url)continue;const score=autoReviewSimilarity(item.title+" "+body,other.title);if(score>=(duplicate?.similarity||0))duplicate={id:other.id,title:other.title,similarity:Number(score.toFixed(2))}}
+   if(duplicate&&duplicate.similarity>=0.78){recommendation="manual_review";reasons.push("与 Raw Item #"+duplicate.id+" 标题/正文关键词高度相似，疑似重复，需人工比对。")}else if(duplicate&&duplicate.similarity>=0.62)reasons.push("与 Raw Item #"+duplicate.id+" 存在部分关键词重合，可能相关。");
+   confidence=Math.min(0.96,Math.max(0.5,confidence));
+   const evidence=[{type:"source",url:issue.html_url||url},{type:"issue_state",value:state},{type:"labels",value:labels.slice(0,20)},{type:"body_signals",value:{reproduction,version,impact}},{type:"comment_signals",value:{count:comments.length,user_confirmation:confirmation,maintainer_response:maintainer,fixed_signal:fixed}}];
+   if(duplicate)evidence.push({type:"possible_duplicate",id:duplicate.id,similarity:duplicate.similarity});
+   const note=("规则自动审核建议（非人工结论）\n建议："+recommendation+"；规则评分："+Math.round(confidence*100)+"%\nIssue 状态："+state+"；评论数："+comments.length+"\n"+reasons.join("\n")+"\n请打开原始 Issue 核对上下文、修复状态和重复关系。").slice(0,3000);
+   metadata.auto_review={version:"v1",status:"complete",checked_at:checkedAt,source:"github_issues_api",issue_state:state,recommendation,confidence:Number(confidence.toFixed(2)),confidence_type:"rule_score_not_probability",reasons,evidence,review_note:note,duplicate:duplicate?{id:duplicate.id,similarity:duplicate.similarity}:null};
+   await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();processed++;
+  }catch(e){metadata.auto_review={version:"v1",status:"retry",checked_at:checkedAt,recommendation:"manual_review",confidence:0,reasons:["获取 GitHub Issue 正文或评论失败；本次未作有效性判断。"],error:String(e?.message||e).slice(0,700)};await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();retry++}
+ }
+ return {processed,retry,unsupported,selected:(batch.results||[]).length,review_status_changed:false,review_note_changed:false};
+}
+
 function adminPage() {
 return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -193,8 +245,8 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <div><label>Active</label><select name="is_active"><option value="1">Enabled</option><option value="0">Disabled</option></select></div>
 <p id="sourceFormMsg" class="msg"></p><button type="submit">Save Source</button><button type="button" id="cancelSource" class="secondary">Cancel</button></form></section>
 </section>
-<section class="card panel"><header><h2>Raw Items Management</h2><div><button id="screenRawItems" class="secondary">Screen Unscreened Real Items</button><button id="refreshRawItems" class="secondary">Refresh</button></div></header>
-<p class="muted">Original source fields are preserved. Automated screening is stored as derived metadata; human review status remains separate.</p>
+<section class="card panel"><header><h2>Raw Items Management</h2><div><button id="screenRawItems" class="secondary">Screen Unscreened Real Items</button><button id="autoReviewRawItems" class="secondary">Run Rule-based Auto Review (max 10)</button><button id="refreshRawItems" class="secondary">Refresh</button></div></header>
+<p class="muted">Original source fields are preserved. Screening and rule-based auto-review are advisory metadata only; neither changes Human Review status or review notes.</p>
 <div class="row"><div><label>Data type</label><select id="rawKindFilter"><option value="">All data</option><option value="real">Real data</option><option value="demo">DEMO test data</option></select></div><div><label>Processing status</label><select id="rawStatusFilter"><option value="">All statuses</option><option value="pending">pending</option><option value="processed">processed</option><option value="failed">failed</option></select></div></div>
 <div class="row"><div><label>Source</label><select id="rawSourceFilter"><option value="">All sources</option></select></div><div><label>Search title/content</label><input id="rawSearch" placeholder="Search raw items"></div></div>
 <div><label>Human review status</label><select id="rawReviewFilter"><option value="">All review statuses</option><option value="unreviewed">unreviewed</option><option value="accepted">accepted</option><option value="rejected">rejected</option><option value="duplicate">duplicate</option></select></div>
@@ -241,7 +293,7 @@ async function checkSession(){try{const s=await api("/api/admin/session");if(s.a
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginBtn").disabled=true;$("loginMsg").textContent="Signing in...";try{const f=new FormData(e.target);await api("/api/admin/login",{method:"POST",body:JSON.stringify({username:f.get("username"),password:f.get("password")})});e.target.reset();showApp()}catch(err){$("loginMsg").textContent=err.message}finally{$("loginBtn").disabled=false}});
 $("logout").onclick=async()=>{try{await api("/api/admin/logout",{method:"POST"})}finally{showLogin()}};
 $("statusFilter").onchange=loadNeeds;$("search").oninput=()=>{clearTimeout(window.searchDelay);window.searchDelay=setTimeout(loadNeeds,250)};
-$("rawKindFilter").onchange=loadRawItems;$("rawStatusFilter").onchange=loadRawItems;$("rawReviewFilter").onchange=loadRawItems;$("rawSourceFilter").onchange=loadRawItems;$("rawCategoryFilter").onchange=loadRawItems;$("rawSignalFilter").onchange=loadRawItems;$("rawConfidenceFilter").onchange=loadRawItems;$("rawScreeningFilter").onchange=loadRawItems;$("rawSearch").oninput=()=>{clearTimeout(window.rawSearchDelay);window.rawSearchDelay=setTimeout(loadRawItems,250)};$("refreshRawItems").onclick=loadRawItems;$("screenRawItems").onclick=screenRawItems;$("closeRawDetail").onclick=()=> $("rawDetail").classList.add("hidden");
+$("rawKindFilter").onchange=loadRawItems;$("rawStatusFilter").onchange=loadRawItems;$("rawReviewFilter").onchange=loadRawItems;$("rawSourceFilter").onchange=loadRawItems;$("rawCategoryFilter").onchange=loadRawItems;$("rawSignalFilter").onchange=loadRawItems;$("rawConfidenceFilter").onchange=loadRawItems;$("rawScreeningFilter").onchange=loadRawItems;$("rawSearch").oninput=()=>{clearTimeout(window.rawSearchDelay);window.rawSearchDelay=setTimeout(loadRawItems,250)};$("refreshRawItems").onclick=loadRawItems;$("screenRawItems").onclick=screenRawItems;$("autoReviewRawItems").onclick=async()=>{const b=$("autoReviewRawItems");b.disabled=true;$("rawListMsg").textContent="Checking up to 10 unreviewed real items against the public GitHub API...";try{const result=await api("/api/admin/auto-review-raw-items",{method:"POST",body:JSON.stringify({})});$("rawListMsg").textContent="Auto-review finished. Checked: "+result.processed+"; retry: "+result.retry+"; unsupported sources: "+result.unsupported+". Human Review fields were not changed.";await loadRawItems()}catch(e){$("rawListMsg").textContent=e.message}finally{b.disabled=false}};$("closeRawDetail").onclick=()=> $("rawDetail").classList.add("hidden");
 $("newNeed").onclick=()=>openEditor();$("cancelEdit").onclick=()=> $("editor").classList.add("hidden");$("opportunityStatusFilter").onchange=loadOpportunities;$("opportunitySearch").oninput=()=>{clearTimeout(window.opportunitySearchDelay);window.opportunitySearchDelay=setTimeout(loadOpportunities,250)};$("refreshOpportunities").onclick=loadOpportunities;$("cancelOpportunity").onclick=()=> $("opportunityEditor").classList.add("hidden");
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function loadAll(){await loadOverview();await loadSources();await loadRawItems();await loadNeeds();await loadOpportunities()}
@@ -345,6 +397,7 @@ export default {
   if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+   if(path==="/api/admin/auto-review-raw-items"&&method==="POST"){try{const result=await runRuleBasedAutoReview(env);return json({success:true,version:"v1",...result},200,{"Cache-Control":"no-store"})}catch(e){console.error("Rule-based auto-review failed:",e);return json({success:false,error:"Unable to run rule-based auto-review"},500,{"Cache-Control":"no-store"})}}
    if(path==="/api/admin/screen-raw-items"&&method==="POST"){
     try{
      const version="v1";
