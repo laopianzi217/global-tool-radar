@@ -178,7 +178,7 @@ async function runRuleBasedAutoReview(env){
    metadata.auto_review={version:"v1",status:"unsupported_source",checked_at:checkedAt,recommendation:"manual_review",confidence:0,reasons:["第一版仅支持可解析的 GitHub Issue URL；未对该来源作有效性判断。"],evidence:[]};
    await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();unsupported++;continue;
   }
-  const owner=match[1],repo=match[2],number=match[3],headers={"Accept":"application/vnd.github+json","User-Agent":"GlobalToolRadar/1.0 (rule-based review)","X-GitHub-Api-Version":"2022-11-28"};
+  const owner=match[1],repo=match[2],number=match[3],headers={"Accept":"application/vnd.github+json","User-Agent":"GlobalToolRadar/1.0 (rule-based review)","X-GitHub-Api-Version":"2022-11-28",...(env.GITHUB_TOKEN?{Authorization:"Bearer "+env.GITHUB_TOKEN}:{})};
   try{
    const response=await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/issues/"+number,{headers});
    if(!response.ok)throw new Error("GitHub API HTTP "+response.status+": "+(await response.text()).slice(0,500));
@@ -439,7 +439,7 @@ export default {
       apiUrl.searchParams.set("direction","desc");
       apiUrl.searchParams.set("per_page","50");
       apiUrl.searchParams.set("since",since.toISOString());
-      const response=await fetch(apiUrl.toString(),{headers:{"Accept":"application/vnd.github+json","User-Agent":"GlobalToolRadar/1.0 (public issue metadata collector)","X-GitHub-Api-Version":"2022-11-28"}});
+      const response=await fetch(apiUrl.toString(),{headers:{"Accept":"application/vnd.github+json","User-Agent":"GlobalToolRadar/1.0 (public issue metadata collector)","X-GitHub-Api-Version":"2022-11-28",...(env.GITHUB_TOKEN?{Authorization:"Bearer "+env.GITHUB_TOKEN}:{})}});
       rateRemaining=response.headers.get("x-ratelimit-remaining")??rateRemaining;
       if(!response.ok){
        const detail=(await response.text()).slice(0,1200);
