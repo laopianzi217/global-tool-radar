@@ -202,7 +202,7 @@ async function runRuleBasedAutoReview(env){
    if(state==="closed"&&!fixed){recommendation="manual_review";confidence=Math.min(confidence,0.68);reasons.push("Issue 已关闭，但未找到明确修复证据；不能仅凭 closed 判为无效。")}
    if(state==="closed"&&fixed)reasons.push("Issue 已关闭且存在修复相关表述；仍需人工确认修复是否实际发布。");
    const others=await env.DB.prepare("SELECT id,title,item_url FROM raw_items WHERE id<>? AND (NOT json_valid(metadata) OR COALESCE(json_extract(metadata,'$.test_data'),0)<>1) ORDER BY id DESC LIMIT 200").bind(item.id).all();
-   let duplicate=null;for(const other of others.results||[]){if(other.item_url===url)continue;const score=autoReviewSimilarity(item.title+" "+body,other.title);if(score>=(duplicate?.similarity||0))duplicate={id:other.id,title:other.title,similarity:Number(score.toFixed(2))}}
+   let duplicate=null;for(const other of others.results||[]){if(other.item_url===url)continue;const score=autoReviewSimilarity(item.title+" "+body,other.title);if(score>0&&score>=(duplicate?.similarity||0))duplicate={id:other.id,title:other.title,similarity:Number(score.toFixed(2))}}
    if(duplicate&&duplicate.similarity>=0.78){recommendation="manual_review";reasons.push("与 Raw Item #"+duplicate.id+" 标题/正文关键词高度相似，疑似重复，需人工比对。")}else if(duplicate&&duplicate.similarity>=0.62)reasons.push("与 Raw Item #"+duplicate.id+" 存在部分关键词重合，可能相关。");
    confidence=Math.min(0.96,Math.max(0.5,confidence));
    const evidence=[{type:"source",url:issue.html_url||url},{type:"issue_state",value:state},{type:"labels",value:labels.slice(0,20)},{type:"body_signals",value:{reproduction,version,impact}},{type:"comment_signals",value:{count:comments.length,user_confirmation:confirmation,maintainer_response:maintainer,fixed_signal:fixed}}];
@@ -210,7 +210,7 @@ async function runRuleBasedAutoReview(env){
    const note=("规则自动审核建议（非人工结论）\n建议："+recommendation+"；规则评分："+Math.round(confidence*100)+"%\nIssue 状态："+state+"；评论数："+comments.length+"\n"+reasons.join("\n")+"\n请打开原始 Issue 核对上下文、修复状态和重复关系。").slice(0,3000);
    metadata.auto_review={version:"v1",status:"complete",checked_at:checkedAt,source:"github_issues_api",issue_state:state,recommendation,confidence:Number(confidence.toFixed(2)),confidence_type:"rule_score_not_probability",reasons,evidence,review_note:note,duplicate:duplicate?{id:duplicate.id,similarity:duplicate.similarity}:null};
    await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();processed++;
-  }catch(e){metadata.auto_review={version:"v1",status:"retry",checked_at:checkedAt,recommendation:"manual_review",confidence:0,reasons:["获取 GitHub Issue 正文或评论失败；本次未作有效性判断。"],error:String(e?.message||e).slice(0,700)};await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();retry++}
+  }catch(e){metadata.auto_review={version:"v1",status:"retry",checked_at:checkedAt,recommendation:"manual_review",confidence:0,reasons:["获取 GitHub Issue 正文或评论失败；本次未作有效性判断。"],error:String(e?.message||e).slice(0,700)};await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(metadata),item.id).run();retry++;if(/HTTP (403|429)/.test(String(e?.message||e)))break}
  }
  return {processed,retry,unsupported,selected:(batch.results||[]).length,review_status_changed:false,review_note_changed:false};
 }
