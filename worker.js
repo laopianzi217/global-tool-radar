@@ -457,13 +457,13 @@ export default {
    if(path==="/api/admin/similarity-review"&&method==="POST"){try{let body={};try{body=await request.json()}catch{}const result=await runSimilarityReview(env,body.limit||200);return json({success:true,...result},200,{"Cache-Control":"no-store"})}catch(e){console.error("Similarity review failed:",e);return json({success:false,error:"Unable to run similarity review"},500,{"Cache-Control":"no-store"})}}
    if(path==="/api/admin/problem-clusters"&&method==="GET"){
     try{
-     const rows=await env.DB.prepare("SELECT r.id,r.title,r.item_url,r.review_status,r.metadata,s.name AS source_name,json_extract(r.metadata,'$.screening.category') AS screening_category,json_extract(r.metadata,'$.screening.signal_type') AS screening_signal_type FROM raw_items r LEFT JOIN sources s ON s.id=r.source_id WHERE json_valid(r.metadata) AND COALESCE(json_extract(r.metadata,'$.test_data'),0)<>1 AND json_extract(r.metadata,'$.problem_cluster.status')='candidate' ORDER BY r.id DESC LIMIT 500").all();
+     const rows=await env.DB.prepare("SELECT r.id,r.title,r.item_url,r.review_status,r.metadata,s.name AS source_name FROM raw_items r LEFT JOIN sources s ON s.id=r.source_id ORDER BY r.id DESC LIMIT 500").all();
      const groups=new Map();
      for(const row of rows.results||[]){
       let metadata={};try{metadata=row.metadata?JSON.parse(row.metadata):{}}catch{}
-      const cluster=metadata.problem_cluster;if(!cluster||!cluster.id||cluster.status!=="candidate")continue;
+      const cluster=metadata.problem_cluster;if(metadata.test_data===true||metadata.test_data===1||!cluster||!cluster.id||cluster.status!=="candidate")continue;
       if(!groups.has(cluster.id))groups.set(cluster.id,{id:cluster.id,status:cluster.status,generated_at:cluster.generated_at||null,human_confirmed:cluster.human_confirmed===true,basis:cluster.basis||"",members:[]});
-      groups.get(cluster.id).members.push({id:Number(row.id),title:String(row.title||""),item_url:String(row.item_url||""),source_name:String(row.source_name||"Unknown"),review_status:String(row.review_status||"unreviewed"),category:String(row.screening_category||"not screened"),signal_type:String(row.screening_signal_type||"not screened")});
+      groups.get(cluster.id).members.push({id:Number(row.id),title:String(row.title||""),item_url:String(row.item_url||""),source_name:String(row.source_name||"Unknown"),review_status:String(row.review_status||"unreviewed"),category:String(metadata.screening?.category||"not screened"),signal_type:String(metadata.screening?.signal_type||"not screened")});
      }
      const clusters=[...groups.values()].map(c=>({...c,members:c.members.sort((a,b)=>a.id-b.id)})).sort((a,b)=>String(b.generated_at||"").localeCompare(String(a.generated_at||""))||a.id.localeCompare(b.id));
      return json({success:true,total:clusters.length,member_count:clusters.reduce((n,c)=>n+c.members.length,0),clusters},200,{"Cache-Control":"no-store"});
