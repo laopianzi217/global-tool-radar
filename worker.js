@@ -172,6 +172,8 @@ async function runSimilarityReview(env,limit=200){
  const items=(rows.results||[]).map(r=>{let metadata={};try{metadata=r.metadata?JSON.parse(r.metadata):{}}catch{}return {...r,metadata,category:String(metadata.screening?.category||"")}});
  let scanned=0,potentialDuplicateItems=0,pairs=0;
  const tokenCache=new Map(items.map(x=>[x.id,autoReviewTokens(x.title)]));
+ const byId=new Map(items.map(x=>[x.id,x]));
+ const adjacency=new Map(items.map(x=>[x.id,new Set()]));
  for(const item of items){
   const titleTokens=tokenCache.get(item.id)||[];const candidates=[];
   if(titleTokens.length>=3){
@@ -187,10 +189,26 @@ async function runSimilarityReview(env,limit=200){
   candidates.sort((a,b)=>b.similarity-a.similarity||a.id-b.id);
   const top=candidates.slice(0,3);
   item.metadata.similarity_review={version:"v1",status:top.length?"potential_duplicates":"no_match_found",checked_at:new Date().toISOString(),candidate_count:candidates.length,candidates:top,basis:"title_token_jaccard_same_or_unclassified_category",threshold:0.45};
-  await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(item.metadata),item.id).run();
-  scanned++;if(top.length)potentialDuplicateItems++;pairs+=top.length;
+  if(top.length)potentialDuplicateItems++;
+  pairs+=top.length;
+  for(const candidate of top){if(byId.has(candidate.id)){adjacency.get(item.id).add(candidate.id);adjacency.get(candidate.id).add(item.id)}}
  }
- return {scanned,potential_duplicate_items:potentialDuplicateItems,matched_pairs:pairs,limit:items.length,threshold:0.45,human_review_changed:false,raw_items_deleted:0};
+ const visited=new Set();const clusters=[];
+ for(const item of items){
+  if(visited.has(item.id)||!adjacency.get(item.id)?.size)continue;
+  const stack=[item.id],members=[];visited.add(item.id);
+  while(stack.length){const id=stack.pop();members.push(id);for(const next of adjacency.get(id)||[]){if(!visited.has(next)){visited.add(next);stack.push(next)}}}
+  members.sort((a,b)=>a-b);if(members.length<2)continue;
+  const clusterId="candidate-"+members.join("-");
+  const memberDetails=members.map(id=>({id,title:String(byId.get(id)?.title||"").slice(0,240)}));
+  const cluster={id:clusterId,status:"candidate",member_ids:members,members:memberDetails,generated_at:new Date().toISOString(),basis:"connected_components_of_title_similarity_candidates",human_confirmed:false};
+  clusters.push(cluster);for(const id of members)byId.get(id).metadata.problem_cluster=cluster;
+ }
+ for(const item of items){
+  if(!adjacency.get(item.id)?.size)delete item.metadata.problem_cluster;
+  await env.DB.prepare("UPDATE raw_items SET metadata=? WHERE id=?").bind(JSON.stringify(item.metadata),item.id).run();scanned++;
+ }
+ return {scanned,potential_duplicate_items:potentialDuplicateItems,matched_pairs:pairs,problem_clusters:clusters.length,clustered_items:clusters.reduce((n,c)=>n+c.member_ids.length,0),clusters:clusters.map(c=>({id:c.id,member_ids:c.member_ids})),limit:items.length,threshold:0.45,human_review_changed:false,raw_items_deleted:0};
 }
 async function runRuleBasedAutoReview(env, targetId=null){
  const baseQuery="SELECT r.id,r.title,r.content,r.item_url,r.metadata,r.review_status,s.name AS source_name,s.platform FROM raw_items r LEFT JOIN sources s ON s.id=r.source_id WHERE r.review_status='unreviewed' AND (NOT json_valid(r.metadata) OR COALESCE(json_extract(r.metadata,'$.test_data'),0)<>1) AND (NOT json_valid(r.metadata) OR json_extract(r.metadata,'$.auto_review.status') IS NULL OR json_extract(r.metadata,'$.auto_review.status') IN ('retry'))";
