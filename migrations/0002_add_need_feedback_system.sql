@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS need_feedback (
   frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly', 'rarely')),
   impact TEXT NOT NULL CHECK (impact IN ('low', 'medium', 'high')),
   solution_interest TEXT NOT NULL CHECK (solution_interest IN ('yes', 'no', 'not_sure')),
+  current_workaround TEXT,
+  tools_currently_used TEXT,
+  willingness_to_pay TEXT CHECK (willingness_to_pay IS NULL OR willingness_to_pay IN ('yes', 'maybe', 'no')),
   source_page TEXT,
   review_status TEXT NOT NULL DEFAULT 'pending'
     CHECK (review_status IN ('pending', 'approved', 'rejected', 'spam')),
