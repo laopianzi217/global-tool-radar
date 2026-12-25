@@ -565,13 +565,12 @@ export default {
         eventType = existing ? "resubmitted" : "created";
         const insert = env.DB.prepare("INSERT INTO need_feedback (need_id,respondent_type,respondent_key,user_id,experienced,frequency,impact,solution_interest,source_page,review_status,cycle_number,previous_feedback_id) VALUES (?,'visitor',?,NULL,?,?,?,?,?,'pending',?,?)")
           .bind(needId,respondentKey,values.experienced,values.frequency,values.impact,values.solution_interest,String(body.source_page||"").slice(0,500),cycleNumber,previousFeedbackId);
-        const result = await insert.run();
-        feedbackId = Number(result.meta?.last_row_id || 0);
+        const history = env.DB.prepare("INSERT INTO feedback_history (feedback_id,event_type,before_json,after_json,actor_type,actor_key) SELECT last_insert_rowid(),?,NULL,?,'visitor',?")
+          .bind(eventType,afterJson,respondentKey);
+        const commentWrite = comment ? env.DB.prepare("INSERT INTO feedback_comments (feedback_id,comment_text,moderation_status) SELECT last_insert_rowid(),?,'pending'").bind(comment) : null;
+        const results = await env.DB.batch(commentWrite ? [insert,history,commentWrite] : [insert,history]);
+        feedbackId = Number(results[0]?.meta?.last_row_id || 0);
         if (!feedbackId) throw new Error("Feedback record was not created");
-        const history = env.DB.prepare("INSERT INTO feedback_history (feedback_id,event_type,before_json,after_json,actor_type,actor_key) VALUES (?,?,NULL,?,'visitor',?)")
-          .bind(feedbackId,eventType,afterJson,respondentKey);
-        const commentWrite = comment ? env.DB.prepare("INSERT INTO feedback_comments (feedback_id,comment_text,moderation_status) VALUES (?,?,'pending')").bind(feedbackId,comment) : null;
-        await env.DB.batch(commentWrite ? [history,commentWrite] : [history]);
       }
       return json({success:true,feedback_id:feedbackId,cycle_number:cycleNumber,updated:isEditable,review_status:"pending",comment_status:comment?"pending":"not_submitted"},isEditable?200:201,{"Cache-Control":"no-store"});
     } catch (e) {
