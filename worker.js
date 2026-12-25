@@ -110,6 +110,7 @@ function classifyRealDemandItem(item) {
   try { metadata = item.metadata ? JSON.parse(item.metadata) : {}; } catch {}
   const labels = Array.isArray(metadata.labels) ? metadata.labels.join(" ").toLowerCase() : "";
   const text = [title, content, labels].join(" ").slice(0, 5000);
+  /** @type {Array<[string, RegExp]>} */
   const categories = [
     ["email_communication", /\b(email|inbox|imap|smtp|caldav|carddav|mailbox|sieve|managesieve|out-of-office|smime|tnef|mapi)\b/],
     ["document_tools", /\b(pdf|document|docx|ocr|scan|scanning|stirling)\b/],
@@ -255,6 +256,7 @@ async function runRuleBasedAutoReview(env, targetId=null){
    let duplicate=null;for(const other of others.results||[]){if(other.item_url===url)continue;const score=autoReviewSimilarity(item.title+" "+body,other.title);if(score>0&&score>=(duplicate?.similarity||0))duplicate={id:other.id,title:other.title,similarity:Number(score.toFixed(2))}}
    if(duplicate&&duplicate.similarity>=0.78){recommendation="manual_review";reasons.push("与 Raw Item #"+duplicate.id+" 标题/正文关键词高度相似，疑似重复，需人工比对。")}else if(duplicate&&duplicate.similarity>=0.62)reasons.push("与 Raw Item #"+duplicate.id+" 存在部分关键词重合，可能相关。");
    confidence=Math.min(0.96,Math.max(0.5,confidence));
+   /** @type {Array<Record<string, any>>} */
    const evidence=[{type:"source",url:issue.html_url||url},{type:"issue_state",value:state},{type:"labels",value:labels.slice(0,20)},{type:"body_signals",value:{reproduction,version,impact}},{type:"comment_signals",value:{count:comments.length,user_confirmation:confirmation,maintainer_response:maintainer,fixed_signal:fixed}}];
    if(duplicate)evidence.push({type:"possible_duplicate",id:duplicate.id,similarity:duplicate.similarity});
    const note=("规则自动审核建议（非人工结论）\n建议："+recommendation+"；规则评分："+Math.round(confidence*100)+"%\nIssue 状态："+state+"；评论数："+comments.length+"\n"+reasons.join("\n")+"\n请打开原始 Issue 核对上下文、修复状态和重复关系。").slice(0,3000);
@@ -551,6 +553,7 @@ export default {
      const pending=await env.DB.prepare("SELECT id,title,content,metadata FROM raw_items WHERE (NOT json_valid(metadata) OR COALESCE(json_extract(metadata,'$.test_data'),0)<>1) AND (NOT json_valid(metadata) OR json_extract(metadata,'$.screening.version') IS NULL OR json_extract(metadata,'$.screening.version')<>?) ORDER BY id DESC LIMIT 200").bind(version).all();
      const categoryCounts={};let processed=0;
      for(const item of pending.results||[]){
+      /** @type {Record<string, any>} */
       let metadata={};try{metadata=item.metadata?JSON.parse(item.metadata):{}}catch{metadata={}}
       if(metadata.test_data===true||metadata.test_data===1)continue;
       const screening=classifyRealDemandItem(item);
@@ -566,6 +569,7 @@ export default {
    if(path==="/api/admin/collect-github-issues"&&method==="POST"){
     try{
      const sourceName="GitHub Issues - Official API";
+     /** @type {any} */
      let source=await env.DB.prepare("SELECT id,config FROM sources WHERE name=? AND platform=? LIMIT 1").bind(sourceName,"GitHub").first();
      if(!source){
       const inserted=await env.DB.prepare("INSERT INTO sources (name,platform,source_url,source_type,is_active,config) VALUES (?,?,?,?,?,?)").bind(sourceName,"GitHub","https://api.github.com/repos","api",1,JSON.stringify({repositories:[]})).run();
@@ -627,6 +631,7 @@ export default {
    if(path==="/api/admin/collect-stackexchange"&&method==="POST"){
     try {
      const sourceName="Stack Overflow - Official API";
+     /** @type {any} */
      let source=await env.DB.prepare("SELECT id,config FROM sources WHERE name=? AND platform=? LIMIT 1").bind(sourceName,"Stack Exchange").first();
      if(!source){
       const inserted=await env.DB.prepare("INSERT INTO sources (name,platform,source_url,source_type,is_active,config) VALUES (?,?,?,?,?,?)").bind(sourceName,"Stack Exchange","https://api.stackexchange.com/2.3/questions","api",1,JSON.stringify({site:"stackoverflow"})).run();
