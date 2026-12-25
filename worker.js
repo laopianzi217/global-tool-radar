@@ -57,6 +57,40 @@ async function requireAdmin(request, env) {
   return verifySession(request, env.AUTH_SECRET || "");
 }
 
+
+const FEEDBACK_WINDOW_MS = 24 * 60 * 60 * 1000;
+const FEEDBACK_ENUMS = {
+  experienced: ["yes", "no", "not_sure"],
+  frequency: ["daily", "weekly", "monthly", "rarely"],
+  impact: ["low", "medium", "high"],
+  solution_interest: ["yes", "no", "not_sure"],
+};
+function feedbackJson(value) {
+  return JSON.stringify({
+    experienced: value.experienced,
+    frequency: value.frequency,
+    impact: value.impact,
+    solution_interest: value.solution_interest,
+    additional_comments: value.additional_comments || ""
+  });
+}
+async function feedbackRespondentKey(visitorId, secret) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(visitorId));
+  return [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function verifyTurnstile(token, secret, remoteIp) {
+  const form = new URLSearchParams({ secret, response: token });
+  if (remoteIp) form.set("remoteip", remoteIp);
+  const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form
+  });
+  if (!response.ok) return false;
+  const result = await response.json();
+  return result.success === true;
+}
+
 function classifyDemoItem(item) {
   const text = `${item.title || ""} ${item.content || ""}`.toLowerCase();
 
@@ -463,6 +497,106 @@ export default {
    if(!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
    return json({success:true},200,{"Set-Cookie":COOKIE_NAME+"=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0","Cache-Control":"no-store"});
   }
+
+  if (path === "/api/feedback" && method === "POST") {
+    try {
+      const body = await request.json();
+      const visitorId = typeof body.visitor_id === "string" ? body.visitor_id.trim() : "";
+      if (!/^[A-Za-z0-9_-]{20,128}$/.test(visitorId))
+        return json({success:false,error:"A valid anonymous visitor identifier is required"},400,{"Cache-Control":"no-store"});
+      const needId = Number(body.need_id);
+      if (!Number.isSafeInteger(needId) || needId < 1)
+        return json({success:false,error:"A valid Need ID is required"},400,{"Cache-Control":"no-store"});
+      const values = {};
+      for (const [key, allowed] of Object.entries(FEEDBACK_ENUMS)) {
+        values[key] = String(body[key] || "");
+        if (!allowed.includes(values[key]))
+          return json({success:false,error:"Invalid value for "+key},400,{"Cache-Control":"no-store"});
+      }
+      const comment = typeof body.additional_comments === "string" ? body.additional_comments.trim() : "";
+      if (comment.length > 2000)
+        return json({success:false,error:"Additional comments must be 2,000 characters or fewer"},400,{"Cache-Control":"no-store"});
+      if (!env.FEEDBACK_HMAC_SECRET || env.FEEDBACK_HMAC_SECRET.length < 32)
+        return json({success:false,error:"Anonymous feedback is not configured yet"},503,{"Cache-Control":"no-store"});
+      const need = await env.DB.prepare("SELECT id FROM needs WHERE id=? AND status='published'").bind(needId).first();
+      if (!need) return json({success:false,error:"Published Need not found"},404,{"Cache-Control":"no-store"});
+
+      const respondentKey = await feedbackRespondentKey(visitorId, env.FEEDBACK_HMAC_SECRET);
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS total FROM need_feedback WHERE respondent_key=? AND created_at>=datetime('now','-1 hour')").bind(respondentKey).first();
+      const userAgent = request.headers.get("User-Agent") || "";
+      const riskTriggered = Number(recent?.total || 0) >= 5 || userAgent.length < 12;
+      if (riskTriggered) {
+        if (!env.TURNSTILE_SECRET_KEY)
+          return json({success:false,error:"Additional verification is temporarily unavailable"},503,{"Cache-Control":"no-store"});
+        const token = typeof body.turnstile_token === "string" ? body.turnstile_token : "";
+        const valid = token && await verifyTurnstile(token, env.TURNSTILE_SECRET_KEY, request.headers.get("CF-Connecting-IP"));
+        if (!valid) return json({success:false,error:"Additional verification is required",turnstile_required:true},403,{"Cache-Control":"no-store"});
+      }
+
+      const existing = await env.DB.prepare("SELECT * FROM need_feedback WHERE need_id=? AND respondent_type='visitor' AND respondent_key=? ORDER BY created_at DESC,id DESC LIMIT 1").bind(needId,respondentKey).first();
+      const now = Date.now();
+      const beforeWindow = existing?.created_at ? Date.parse(String(existing.created_at).replace(" ","T")+"Z") : NaN;
+      const isEditable = existing && Number.isFinite(beforeWindow) && now - beforeWindow < FEEDBACK_WINDOW_MS;
+      const after = { ...values, additional_comments: comment };
+      const afterJson = feedbackJson(after);
+      let feedbackId, eventType, cycleNumber, previousFeedbackId = null;
+
+      if (isEditable) {
+        feedbackId = Number(existing.id);
+        cycleNumber = Number(existing.cycle_number || 1);
+        eventType = "updated";
+        const oldSnapshot = {
+          experienced: existing.experienced, frequency: existing.frequency, impact: existing.impact,
+          solution_interest: existing.solution_interest, additional_comments: ""
+        };
+        const priorComment = await env.DB.prepare("SELECT comment_text FROM feedback_comments WHERE feedback_id=?").bind(feedbackId).first();
+        oldSnapshot.additional_comments = priorComment?.comment_text || "";
+        const update = env.DB.prepare("UPDATE need_feedback SET experienced=?,frequency=?,impact=?,solution_interest=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(values.experienced,values.frequency,values.impact,values.solution_interest,feedbackId);
+        const history = env.DB.prepare("INSERT INTO feedback_history (feedback_id,event_type,before_json,after_json,actor_type,actor_key) VALUES (?,'updated',?,?,'visitor',?)")
+          .bind(feedbackId,feedbackJson(oldSnapshot),afterJson,respondentKey);
+        const commentWrite = comment
+          ? env.DB.prepare("INSERT INTO feedback_comments (feedback_id,comment_text,moderation_status) VALUES (?,?,'pending') ON CONFLICT(feedback_id) DO UPDATE SET comment_text=excluded.comment_text,moderation_status='pending',moderated_at=NULL,moderated_by=NULL,public_at=NULL,updated_at=CURRENT_TIMESTAMP").bind(feedbackId,comment)
+          : env.DB.prepare("DELETE FROM feedback_comments WHERE feedback_id=?").bind(feedbackId);
+        await env.DB.batch([update,history,commentWrite]);
+      } else {
+        cycleNumber = existing ? Number(existing.cycle_number || 1) + 1 : 1;
+        previousFeedbackId = existing ? Number(existing.id) : null;
+        eventType = existing ? "resubmitted" : "created";
+        const insert = env.DB.prepare("INSERT INTO need_feedback (need_id,respondent_type,respondent_key,user_id,experienced,frequency,impact,solution_interest,source_page,review_status,cycle_number,previous_feedback_id) VALUES (?,'visitor',?,NULL,?,?,?,?,?,'pending',?,?)")
+          .bind(needId,respondentKey,values.experienced,values.frequency,values.impact,values.solution_interest,String(body.source_page||"").slice(0,500),cycleNumber,previousFeedbackId);
+        const history = env.DB.prepare("INSERT INTO feedback_history (feedback_id,event_type,before_json,after_json,actor_type,actor_key) SELECT last_insert_rowid(),?,NULL,?,'visitor',?")
+          .bind(eventType,afterJson,respondentKey);
+        const commentWrite = comment ? env.DB.prepare("INSERT INTO feedback_comments (feedback_id,comment_text,moderation_status) SELECT id,?,'pending' FROM need_feedback WHERE need_id=? AND respondent_key=? ORDER BY id DESC LIMIT 1").bind(comment,needId,respondentKey) : null;
+        const results = await env.DB.batch(commentWrite ? [insert,history,commentWrite] : [insert,history]);
+        feedbackId = Number(results[0]?.meta?.last_row_id || 0);
+        if (!feedbackId) throw new Error("Feedback record was not created");
+      }
+      return json({success:true,feedback_id:feedbackId,cycle_number:cycleNumber,updated:isEditable,review_status:"pending",comment_status:comment?"pending":"not_submitted"},isEditable?200:201,{"Cache-Control":"no-store"});
+    } catch (e) {
+      console.error("Visitor feedback submission failed:",e);
+      return json({success:false,error:"Unable to submit feedback"},500,{"Cache-Control":"no-store"});
+    }
+  }
+
+  const feedbackSummaryMatch = path.match(/^\/api\/needs\/(\d+)\/feedback-summary$/);
+  if (feedbackSummaryMatch && method === "GET") {
+    try {
+      const needId = Number(feedbackSummaryMatch[1]);
+      const need = await env.DB.prepare("SELECT id FROM needs WHERE id=? AND status='published'").bind(needId).first();
+      if (!need) return json({success:false,error:"Published Need not found"},404,{"Cache-Control":"no-store"});
+      const counts = await env.DB.prepare("SELECT COUNT(DISTINCT respondent_key) AS unique_visitors,COUNT(*) AS approved_cycles,AVG(CASE frequency WHEN 'daily' THEN 4 WHEN 'weekly' THEN 3 WHEN 'monthly' THEN 2 ELSE 1 END) AS frequency_average,AVG(CASE impact WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END) AS impact_average,SUM(CASE WHEN experienced='yes' THEN 1 ELSE 0 END) AS experienced_yes,SUM(CASE WHEN solution_interest='yes' THEN 1 ELSE 0 END) AS solution_interest_yes FROM need_feedback WHERE need_id=? AND respondent_type='visitor' AND review_status='approved'").bind(needId).first();
+      const uniqueVisitors = Number(counts?.unique_visitors || 0);
+      if (uniqueVisitors < 5)
+        return json({success:true,visible:false,message:"Not enough feedback yet",unique_visitors:uniqueVisitors},200,{"Cache-Control":"no-store"});
+      const comments = await env.DB.prepare("SELECT c.comment_text,c.public_at FROM feedback_comments c INNER JOIN need_feedback f ON f.id=c.feedback_id WHERE f.need_id=? AND f.review_status='approved' AND c.moderation_status='approved' ORDER BY c.public_at DESC LIMIT 20").bind(needId).all();
+      return json({success:true,visible:true,unique_visitors:uniqueVisitors,approved_cycles:Number(counts?.approved_cycles||0),frequency_average:counts?.frequency_average===null?null:Number(counts.frequency_average),impact_average:counts?.impact_average===null?null:Number(counts.impact_average),experienced_yes:Number(counts?.experienced_yes||0),solution_interest_yes:Number(counts?.solution_interest_yes||0),approved_comments:(comments.results||[]).map(x=>({text:x.comment_text,public_at:x.public_at}))},200,{"Cache-Control":"no-store"});
+    } catch(e) {
+      console.error("Public feedback summary failed:",e);
+      return json({success:false,error:"Unable to retrieve feedback summary"},500,{"Cache-Control":"no-store"});
+    }
+  }
+
   if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
