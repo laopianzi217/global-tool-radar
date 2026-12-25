@@ -90,7 +90,8 @@ async function verifyTurnstile(token, secret, remoteIp) {
   const result = await response.json();
   return result.success === true;
 }
-\nfunction classifyDemoItem(item) {
+
+function classifyDemoItem(item) {
   const text = `${item.title || ""} ${item.content || ""}`.toLowerCase();
 
   if (/\b(email|inbox|email management|email reply|repetitive replies)\b/.test(text)) {
@@ -596,7 +597,8 @@ export default {
       return json({success:false,error:"Unable to retrieve feedback summary"},500,{"Cache-Control":"no-store"});
     }
   }
-\n  if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
+
+  if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
    if(path==="/api/admin/similarity-review"&&method==="POST"){try{let body={};try{body=await request.json()}catch{}const result=await runSimilarityReview(env,body.limit||200);return json({success:true,...result},200,{"Cache-Control":"no-store"})}catch(e){console.error("Similarity review failed:",e);return json({success:false,error:"Unable to run similarity review"},500,{"Cache-Control":"no-store"})}}
