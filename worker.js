@@ -705,7 +705,7 @@ export default {
      const updated=await env.DB.prepare("SELECT review_status FROM need_feedback WHERE id=?").bind(id).first();
      const updatedComment=await env.DB.prepare("SELECT moderation_status FROM feedback_comments WHERE feedback_id=?").bind(id).first();
      return json({success:true,review_status:updated?.review_status||null,comment_status:updatedComment?.moderation_status||null},200,{"Cache-Control":"no-store"});
-    }catch(e){console.error("Feedback moderation failed:",e);return json({success:false,error:"Unable to moderate feedback"},500)}
+    }catch(e){console.error("Feedback moderation failed:",{name:e?.name||"Error",message:e?.message||String(e),cause:e?.cause?String(e.cause):null,stack:e?.stack||null});return json({success:false,error:"Unable to moderate feedback"},500)}
    }
 
    if(path==="/api/admin/similarity-review"&&method==="POST"){try{let body={};try{body=await request.json()}catch{}const result=await runSimilarityReview(env,body.limit||200);return json({success:true,...result},200,{"Cache-Control":"no-store"})}catch(e){console.error("Similarity review failed:",e);return json({success:false,error:"Unable to run similarity review"},500,{"Cache-Control":"no-store"})}}
