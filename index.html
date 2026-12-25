@@ -605,7 +605,7 @@
         let settled = false;
         const widgetId = turnstile.render(slot, {
           sitekey: TURNSTILE_SITEKEY,
-          callback: token => { if (!settled) { settled = true; resolve({token, widgetId}); } },
+          callback: token => { if (!settled) { settled = true; resolve(token); } },
           "error-callback": () => { if (!settled) { settled = true; reject(new Error("Verification could not be completed. Please try again.")); } },
           "expired-callback": () => { if (!settled) { settled = true; reject(new Error("Verification expired. Please try again.")); } }
         });
@@ -617,26 +617,26 @@
       const message = form.querySelector(".feedback-message");
       button.disabled = true;
       message.textContent = "Submitting...";
-      const data = Object.fromEntries(new FormData(form).entries());
-      const payload = {
-        need_id: needId,
-        visitor_id: getVisitorId(),
-        experienced: data.experienced,
-        frequency: data.frequency,
-        impact: data.impact,
-        solution_interest: data.solution_interest,
-        additional_comments: data.additional_comments || "",
-        source_page: location.pathname
-      };
       try {
+        const data = Object.fromEntries(new FormData(form).entries());
+        const payload = {
+          need_id: needId,
+          visitor_id: getVisitorId(),
+          experienced: data.experienced,
+          frequency: data.frequency,
+          impact: data.impact,
+          solution_interest: data.solution_interest,
+          additional_comments: data.additional_comments || "",
+          source_page: location.pathname
+        };
         let response = await fetch(API_BASE + "/api/feedback", {
           method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
         });
         let result = await response.json();
         if (response.status === 403 && result.turnstile_required) {
           message.textContent = "Additional verification is required. Please complete the check.";
-          const challenge = await requestTurnstileToken(form);
-          payload.turnstile_token = challenge.token;
+          const token = await requestTurnstileToken(form);
+          payload.turnstile_token = token;
           response = await fetch(API_BASE + "/api/feedback", {
             method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
           });
