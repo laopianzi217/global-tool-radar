@@ -576,6 +576,7 @@ export default {
       source=await env.DB.prepare("SELECT id,config FROM sources WHERE id=?").bind(inserted.meta.last_row_id).first();
      }
      if(!source)return json({success:false,error:"Unable to initialize GitHub Issues source"},500,{"Cache-Control":"no-store"});
+     /** @type {Record<string, any>} */
      let config={};try{config=JSON.parse(source.config||"{}")}catch{config={}}
      const repositories=Array.isArray(config.repositories)?[...new Set(config.repositories.map(x=>String(x||"").trim().toLowerCase()).filter(Boolean))]:[];
      if(!repositories.length)return json({success:false,error:'GitHub source is ready but no repositories are configured. Edit its Configuration JSON to {"repositories":["owner/repo"]}; use up to 5 public repositories.'},400,{"Cache-Control":"no-store"});
@@ -638,6 +639,7 @@ export default {
       source=await env.DB.prepare("SELECT id,config FROM sources WHERE id=?").bind(inserted.meta.last_row_id).first();
      }
      if(!source) return json({success:false,error:"Unable to initialize Stack Overflow source"},500,{"Cache-Control":"no-store"});
+     /** @type {Record<string, any>} */
      let config={};
      try{config=JSON.parse(source.config||"{}")}catch{config={}}
      const now=Math.floor(Date.now()/1000);
