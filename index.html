@@ -273,6 +273,19 @@
       font-size: 13px;
     }
 
+
+    .feedback-toggle{margin-top:14px;border:1px solid #cbd5e1;background:#fff;color:#254477;padding:9px 13px;border-radius:7px;cursor:pointer;font-weight:600}
+    .feedback-form{display:none;margin-top:16px;padding:18px;background:#f8faff;border:1px solid #dce5f3;border-radius:10px}
+    .feedback-form.open{display:block}
+    .feedback-form label{display:block;margin:12px 0 6px;font-size:13px;font-weight:600;color:#344054}
+    .feedback-form select,.feedback-form textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:7px;background:white;font:inherit}
+    .feedback-form textarea{min-height:80px;resize:vertical}
+    .feedback-submit{margin-top:14px;border:0;background:#254477;color:white;padding:10px 16px;border-radius:7px;cursor:pointer}
+    .feedback-submit:disabled{opacity:.55;cursor:wait}
+    .feedback-message{margin-top:10px;font-size:13px;line-height:1.5;color:#475467}
+    .turnstile-slot{margin-top:12px}
+    .feedback-note{font-size:12px;color:#748094;margin-top:8px}
+
     @media (max-width: 600px) {
       header { padding: 20px 5%; }
       main { margin: 30px auto; padding: 0 15px; }
@@ -519,7 +532,125 @@
         card.appendChild(scores);
       }
 
+
+      const feedbackButton = document.createElement("button");
+      feedbackButton.type = "button";
+      feedbackButton.className = "feedback-toggle";
+      feedbackButton.textContent = "Share your experience";
+      feedbackButton.setAttribute("aria-expanded", "false");
+      const form = document.createElement("form");
+      form.className = "feedback-form";
+      form.innerHTML = `
+        <p><strong>Help us understand this problem.</strong></p>
+        <label>Have you experienced this problem?</label>
+        <select name="experienced" required><option value="">Choose an answer</option><option value="yes">Yes</option><option value="no">No</option><option value="not_sure">Not sure</option></select>
+        <label>How often do you experience it?</label>
+        <select name="frequency" required><option value="">Choose frequency</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="rarely">Rarely</option></select>
+        <label>How much does it affect your work?</label>
+        <select name="impact" required><option value="">Choose impact</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+        <label>Would you like a solution?</label>
+        <select name="solution_interest" required><option value="">Choose an answer</option><option value="yes">Yes</option><option value="no">No</option><option value="not_sure">Not sure</option></select>
+        <label>Additional comments (optional)</label>
+        <textarea name="additional_comments" maxlength="2000" placeholder="Share any details that may help (optional)"></textarea>
+        <div class="turnstile-slot"></div>
+        <p class="feedback-note">Your feedback is anonymous and will be reviewed before it appears in public statistics.</p>
+        <button class="feedback-submit" type="submit">Submit feedback</button>
+        <p class="feedback-message" role="status" aria-live="polite"></p>
+      `;
+      feedbackButton.addEventListener("click", () => {
+        const opening = !form.classList.contains("open");
+        form.classList.toggle("open", opening);
+        feedbackButton.setAttribute("aria-expanded", String(opening));
+      });
+      form.addEventListener("submit", event => submitNeedFeedback(event, need.id, form));
+      card.append(feedbackButton, form);
+
       return card;
+    }
+
+    const TURNSTILE_SITEKEY = "0x4AAAAAAHAmPLcf2F3BLUeS";
+    let turnstileLoadPromise;
+    function getVisitorId() {
+      const storageKey = "gtr_visitor_id_v1";
+      let id = localStorage.getItem(storageKey);
+      if (!id || !/^[A-Za-z0-9_-]{20,128}$/.test(id)) {
+        id = (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
+          const r = crypto.getRandomValues(new Uint8Array(1))[0] % 16;
+          return (c === "x" ? r : (r & 3 | 8)).toString(16);
+        })).replace(/-/g, "");
+        localStorage.setItem(storageKey, id);
+      }
+      return id;
+    }
+    function loadTurnstile() {
+      if (window.turnstile) return Promise.resolve();
+      if (!turnstileLoadPromise) {
+        turnstileLoadPromise = new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+          script.async = true;
+          script.defer = true;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error("Unable to load verification service."));
+          document.head.appendChild(script);
+        });
+      }
+      return turnstileLoadPromise;
+    }
+    async function requestTurnstileToken(form) {
+      await loadTurnstile();
+      const slot = form.querySelector(".turnstile-slot");
+      slot.replaceChildren();
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const widgetId = turnstile.render(slot, {
+          sitekey: TURNSTILE_SITEKEY,
+          callback: token => { if (!settled) { settled = true; resolve({token, widgetId}); } },
+          "error-callback": () => { if (!settled) { settled = true; reject(new Error("Verification could not be completed. Please try again.")); } },
+          "expired-callback": () => { if (!settled) { settled = true; reject(new Error("Verification expired. Please try again.")); } }
+        });
+      });
+    }
+    async function submitNeedFeedback(event, needId, form) {
+      event.preventDefault();
+      const button = form.querySelector(".feedback-submit");
+      const message = form.querySelector(".feedback-message");
+      button.disabled = true;
+      message.textContent = "Submitting...";
+      const data = Object.fromEntries(new FormData(form).entries());
+      const payload = {
+        need_id: needId,
+        visitor_id: getVisitorId(),
+        experienced: data.experienced,
+        frequency: data.frequency,
+        impact: data.impact,
+        solution_interest: data.solution_interest,
+        additional_comments: data.additional_comments || "",
+        source_page: location.pathname
+      };
+      try {
+        let response = await fetch(API_BASE + "/api/feedback", {
+          method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
+        });
+        let result = await response.json();
+        if (response.status === 403 && result.turnstile_required) {
+          message.textContent = "Additional verification is required. Please complete the check.";
+          const challenge = await requestTurnstileToken(form);
+          payload.turnstile_token = challenge.token;
+          response = await fetch(API_BASE + "/api/feedback", {
+            method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
+          });
+          result = await response.json();
+        }
+        if (!response.ok || result.success !== true) throw new Error(result.error || "Unable to submit feedback.");
+        form.reset();
+        if (window.turnstile) form.querySelector(".turnstile-slot").replaceChildren();
+        message.textContent = "Thank you. Your feedback has been received and is awaiting review.";
+      } catch (error) {
+        message.textContent = error.message || "Unable to submit feedback. Please try again.";
+      } finally {
+        button.disabled = false;
+      }
     }
 
     async function loadNeeds(page = 1) {
