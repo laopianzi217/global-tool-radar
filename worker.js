@@ -567,7 +567,7 @@ export default {
           .bind(needId,respondentKey,values.experienced,values.frequency,values.impact,values.solution_interest,String(body.source_page||"").slice(0,500),cycleNumber,previousFeedbackId);
         const history = env.DB.prepare("INSERT INTO feedback_history (feedback_id,event_type,before_json,after_json,actor_type,actor_key) SELECT last_insert_rowid(),?,NULL,?,'visitor',?")
           .bind(eventType,afterJson,respondentKey);
-        const commentWrite = comment ? env.DB.prepare("INSERT INTO feedback_comments (feedback_id,comment_text,moderation_status) SELECT last_insert_rowid(),?,'pending'").bind(comment) : null;
+        const commentWrite = comment ? env.DB.prepare("INSERT INTO feedback_comments (feedback_id,comment_text,moderation_status) SELECT id,?,'pending' FROM need_feedback WHERE need_id=? AND respondent_key=? ORDER BY id DESC LIMIT 1").bind(comment,needId,respondentKey) : null;
         const results = await env.DB.batch(commentWrite ? [insert,history,commentWrite] : [insert,history]);
         feedbackId = Number(results[0]?.meta?.last_row_id || 0);
         if (!feedbackId) throw new Error("Feedback record was not created");
