@@ -323,6 +323,10 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 <div><label>Demand score (0–100)</label><input name="demand_score" type="number" min="0" max="100" step="0.1"></div></div>
 <div class="row"><div><label>Urgency score (0–100)</label><input name="urgency_score" type="number" min="0" max="100" step="0.1"></div>
 <div><label>Status</label><select name="status"><option>new</option><option>reviewing</option><option>validated</option><option>published</option><option>rejected</option></select></div></div>
+<h3>Score rationale</h3><p class="muted">Required only when changing the corresponding score. Explain the evidence behind each change.</p>
+<label>Frequency rationale</label><textarea name="frequency_rationale" rows="2" maxlength="2000" placeholder="Why does this score reflect how often the problem occurs?"></textarea>
+<label>Demand rationale</label><textarea name="demand_rationale" rows="2" maxlength="2000" placeholder="What evidence shows users want a solution?"></textarea>
+<label>Urgency rationale</label><textarea name="urgency_rationale" rows="2" maxlength="2000" placeholder="What is the impact or urgency for affected users?"></textarea>
 <p id="formMsg" class="msg"></p><button type="submit">Save</button><button type="button" id="cancelEdit" class="secondary">Cancel</button></form></section>
 <section class="card panel"><header><h2>Opportunities Management</h2><button id="refreshOpportunities" class="secondary">Refresh</button></header>
 <p class="muted">Internal evaluation only. Approved opportunities are not published automatically.</p>
@@ -399,8 +403,8 @@ function openOpportunityEditor(o={}){const f=$("opportunityForm");f.reset();f.el
 $("needsBody").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{if(b.dataset.edit){const d=await api("/api/admin/needs/"+b.dataset.edit);openEditor(d.data)}if(b.dataset.createOpportunity){const result=await api("/api/admin/needs/"+b.dataset.createOpportunity+"/opportunity",{method:"POST",body:JSON.stringify({})});await loadAll();const d=await api("/api/admin/opportunities/"+result.id);openOpportunityEditor(d.data)}if(b.dataset.publish||b.dataset.unpublish){const id=b.dataset.publish||b.dataset.unpublish;await api("/api/admin/needs/"+id,{method:"PATCH",body:JSON.stringify({status:b.dataset.publish?"published":"reviewing"})});await loadAll()}}catch(err){$("listMsg").textContent=err.message}});
 $("opportunitiesBody").addEventListener("click",async e=>{const b=e.target.closest("button[data-opportunity-edit]");if(!b)return;try{const d=await api("/api/admin/opportunities/"+b.dataset.opportunityEdit);openOpportunityEditor(d.data)}catch(err){$("opportunityListMsg").textContent=err.message}});
 $("opportunityForm").addEventListener("submit",async e=>{e.preventDefault();const f=e.target,id=f.elements.id.value;const body={};for(const k of ["title","description","product_type","target_market","recommendation","status"])body[k]=f.elements[k].value;for(const k of ["competition_score","feasibility_score","monetization_score"])body[k]=Number(f.elements[k].value);try{$("opportunityFormMsg").textContent="Saving...";await api("/api/admin/opportunities/"+id,{method:"PATCH",body:JSON.stringify(body)});$("opportunityFormMsg").textContent="Saved.";await loadAll();$("opportunityEditor").classList.add("hidden")}catch(err){$("opportunityFormMsg").textContent=err.message}});
-function openEditor(n={}){const f=$("needForm");f.reset();f.elements.id.value=n.id||"";for(const k of ["title","description","category","target_audience","problem","frequency_score","demand_score","urgency_score","status"])f.elements[k].value=n[k]??(k==="status"?"new":"");f.elements.status.disabled=!n.id;$("editorTitle").textContent=n.id?"Edit Need #"+n.id:"Add Need";$("editor").classList.remove("hidden");$("editor").scrollIntoView({behavior:"smooth"})}
-$("needForm").addEventListener("submit",async e=>{e.preventDefault();const f=e.target;const body={};for(const k of ["title","description","category","target_audience","problem","status"])body[k]=f.elements[k].value;for(const k of ["frequency_score","demand_score","urgency_score"])body[k]=Number(f.elements[k].value||0);try{$("formMsg").textContent="Saving...";const id=f.elements.id.value;await api(id?"/api/admin/needs/"+id:"/api/admin/needs",{method:id?"PATCH":"POST",body:JSON.stringify(body)});$("formMsg").textContent="Saved."; $("editor").classList.add("hidden");await loadAll()}catch(err){$("formMsg").textContent=err.message}});
+function openEditor(n={}){const f=$("needForm");f.reset();f.elements.id.value=n.id||"";for(const k of ["title","description","category","target_audience","problem","frequency_score","demand_score","urgency_score","status"])f.elements[k].value=n[k]??(k==="status"?"new":"");for(const k of ["frequency_rationale","demand_rationale","urgency_rationale"])f.elements[k].value="";f.elements.status.disabled=!n.id;$("editorTitle").textContent=n.id?"Edit Need #"+n.id:"Add Need";$("editor").classList.remove("hidden");$("editor").scrollIntoView({behavior:"smooth"})}
+$("needForm").addEventListener("submit",async e=>{e.preventDefault();const f=e.target;const body={};for(const k of ["title","description","category","target_audience","problem","status"])body[k]=f.elements[k].value;for(const k of ["frequency_score","demand_score","urgency_score"])body[k]=Number(f.elements[k].value||0);for(const k of ["frequency_rationale","demand_rationale","urgency_rationale"])body[k]=f.elements[k].value;try{$("formMsg").textContent="Saving...";const id=f.elements.id.value;await api(id?"/api/admin/needs/"+id:"/api/admin/needs",{method:id?"PATCH":"POST",body:JSON.stringify(body)});$("formMsg").textContent="Saved."; $("editor").classList.add("hidden");await loadAll()}catch(err){$("formMsg").textContent=err.message}});
 $("processDemo").addEventListener("click", async () => {
   const button = $("processDemo");
   if (!confirm("Process pending DEMO test items only? Real collected items will not be processed.")) return;
@@ -808,24 +812,43 @@ export default {
      await env.DB.prepare("UPDATE opportunities SET "+sets.join(",")+" WHERE id=?").bind(...args).run();return json({success:true,id,opportunity_score:opportunityScore},200,{"Cache-Control":"no-store"})
     }catch(e){console.error(e);return json({success:false,error:"Unable to update Opportunity"},500)}
    }
+   const scoreHistoryMatch=path.match(/^\/api\/admin\/needs\/(\d+)\/score-history$/);
+   if(scoreHistoryMatch&&method==="GET"){
+    try{const id=Number(scoreHistoryMatch[1]),need=await env.DB.prepare("SELECT id FROM needs WHERE id=?").bind(id).first();if(!need)return json({success:false,error:"Need not found"},404);const r=await env.DB.prepare("SELECT * FROM need_score_history WHERE need_id=? ORDER BY created_at DESC,id DESC LIMIT 100").bind(id).all();return json({success:true,data:r.results},200,{"Cache-Control":"no-store"})}catch(e){console.error("Need score history retrieval failed:",e);return json({success:false,error:"Unable to retrieve score history"},500)}
+   }
    const match=path.match(/^\/api\/admin\/needs\/(\d+)$/);
    if(match&&method==="GET"){const r=await env.DB.prepare("SELECT * FROM needs WHERE id=?").bind(Number(match[1])).first();return r?json({success:true,data:r},200,{"Cache-Control":"no-store"}):json({success:false,error:"Need not found"},404)}
    if(match&&method==="PATCH"){
-    try{const id=Number(match[1]),b=await request.json(),allowed=["title","description","category","problem","target_audience","frequency_score","demand_score","urgency_score","status"],sets=[],args=[];
-     for(const k of allowed){if(!(k in b))continue;let v=b[k];if(k==="title"){if(typeof v!=="string"||!v.trim()||v.length>250)return json({success:false,error:"Invalid title"},400);v=v.trim()}
+    try{
+     const id=Number(match[1]),b=await request.json(),allowed=["title","description","category","problem","target_audience","frequency_score","demand_score","urgency_score","status"],sets=[],args=[];
+     const scoreKeys=["frequency_score","demand_score","urgency_score"],rationaleKeys={frequency_score:"frequency_rationale",demand_score:"demand_rationale",urgency_score:"urgency_rationale"};
+     const currentNeed=await env.DB.prepare("SELECT id,status,frequency_score,demand_score,urgency_score FROM needs WHERE id=?").bind(id).first();
+     if(!currentNeed)return json({success:false,error:"Need not found"},404);
+     const oldScores={frequency_score:Number(currentNeed.frequency_score||0),demand_score:Number(currentNeed.demand_score||0),urgency_score:Number(currentNeed.urgency_score||0)};
+     const nextScores={...oldScores},changedScores=[];
+     for(const k of allowed){
+      if(!(k in b))continue;let v=b[k];
+      if(k==="title"){if(typeof v!=="string"||!v.trim()||v.length>250)return json({success:false,error:"Invalid title"},400);v=v.trim()}
       if(k==="status"&&!NEED_STATUSES.includes(v))return json({success:false,error:"Invalid status"},400);
-      if(["frequency_score","demand_score","urgency_score"].includes(k)){v=Number(v);if(!Number.isFinite(v))return json({success:false,error:"Invalid score"},400);v=Math.max(0,Math.min(100,v))}
+      if(scoreKeys.includes(k)){v=Number(v);if(!Number.isFinite(v)||v<0||v>100)return json({success:false,error:k+" must be between 0 and 100"},400);nextScores[k]=v;if(v!==oldScores[k])changedScores.push(k)}
       if(["description","problem"].includes(k))v=String(v||"").slice(0,10000);
       if(k==="category")v=String(v||"").slice(0,120);if(k==="target_audience")v=String(v||"").slice(0,250);
-      sets.push(k+"=?");args.push(v)
+      sets.push(k+"=?");args.push(v);
      }
      if(!sets.length)return json({success:false,error:"No valid fields supplied"},400);
-     const currentNeed=await env.DB.prepare("SELECT status FROM needs WHERE id=?").bind(id).first();if(!currentNeed)return json({success:false,error:"Need not found"},404);if("status" in b){const currentStatus=currentNeed.status,nextStatus=b.status;if(nextStatus==="validated"&&currentStatus!=="reviewing"&&currentStatus!=="validated")return json({success:false,error:"Need must be in reviewing status before validation"},409);if(nextStatus==="rejected"&&currentStatus!=="reviewing"&&currentStatus!=="rejected")return json({success:false,error:"Need must be in reviewing status before rejection"},409);if(nextStatus==="published"&&currentStatus!=="validated"&&currentStatus!=="published")return json({success:false,error:"Only validated Needs can be published"},409)}
-     sets.push("updated_at=CURRENT_TIMESTAMP");args.push(id);const r=await env.DB.prepare("UPDATE needs SET "+sets.join(",")+" WHERE id=?").bind(...args).run();
-     if(!r.meta?.changes)return json({success:false,error:"Need not found"},404);return json({success:true,id},200,{"Cache-Control":"no-store"});
-    }catch(e){console.error(e);return json({success:false,error:"Unable to update need"},500)}
+     const rationale={};
+     for(const k of changedScores){const rk=rationaleKeys[k],value=typeof b[rk]==="string"?b[rk].trim():"";if(value.length<10||value.length>2000)return json({success:false,error:rk+" is required (10–2000 characters) when changing "+k},400);rationale[rk]=value}
+     if("status" in b){const currentStatus=currentNeed.status,nextStatus=b.status;if(nextStatus==="validated"&&currentStatus!=="reviewing"&&currentStatus!=="validated")return json({success:false,error:"Need must be in reviewing status before validation"},409);if(nextStatus==="rejected"&&currentStatus!=="reviewing"&&currentStatus!=="rejected")return json({success:false,error:"Need must be in reviewing status before rejection"},409);if(nextStatus==="published"&&currentStatus!=="validated"&&currentStatus!=="published")return json({success:false,error:"Only validated Needs can be published"},409)}
+     sets.push("updated_at=CURRENT_TIMESTAMP");args.push(id);
+     const update=env.DB.prepare("UPDATE needs SET "+sets.join(",")+" WHERE id=?").bind(...args);
+     if(changedScores.length){
+      const history=env.DB.prepare("INSERT INTO need_score_history (need_id,previous_frequency_score,previous_demand_score,previous_urgency_score,new_frequency_score,new_demand_score,new_urgency_score,frequency_rationale,demand_rationale,urgency_rationale,scored_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id,oldScores.frequency_score,oldScores.demand_score,oldScores.urgency_score,nextScores.frequency_score,nextScores.demand_score,nextScores.urgency_score,rationale.frequency_rationale||null,rationale.demand_rationale||null,rationale.urgency_rationale||null,"authenticated_admin_session");
+      const results=await env.DB.batch([update,history]);if(!results?.[0]?.meta?.changes)return json({success:false,error:"Need not found"},404);
+     }else{const r=await update.run();if(!r.meta?.changes)return json({success:false,error:"Need not found"},404)}
+     return json({success:true,id,score_history_recorded:changedScores.length>0,changed_scores:changedScores},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error("Need update failed:",e);return json({success:false,error:"Unable to update need"},500)}
    }
-   return json({success:false,error:"Not found"},404);
+      return json({success:false,error:"Not found"},404);
   }
   if(method!=="GET")return json({success:false,error:"Method not allowed"},405);
   if(path==="/api/health"){try{const r=await env.DB.prepare("SELECT 1 AS database_connected").first();return json({success:true,worker:"running",database:r?.database_connected===1?"connected":"error"})}catch(e){console.error(e);return json({success:false,worker:"running",database:"error"},500)}}
