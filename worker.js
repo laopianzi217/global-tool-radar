@@ -600,6 +600,62 @@ export default {
   if(path.startsWith("/api/admin/")&&path!=="/api/admin/session"&&path!=="/api/admin/login"&&path!=="/api/admin/logout"){
    if(!await requireAdmin(request,env))return json({success:false,error:"Unauthorized"},401,{"Cache-Control":"no-store"});
    if(method!=="GET"&&!isSameOrigin(request))return json({success:false,error:"Invalid request origin"},403);
+
+   if(path==="/api/admin/feedback"&&method==="GET"){
+    try{
+     const status=new URL(request.url).searchParams.get("status")||"pending";
+     const allowed=["pending","approved","rejected","spam","all"];
+     if(!allowed.includes(status))return json({success:false,error:"Invalid feedback status"},400);
+     const where=status==="all"?"":"WHERE f.review_status=?";
+     const stmt=env.DB.prepare("SELECT f.id,f.need_id,n.title AS need_title,f.respondent_type,f.experienced,f.frequency,f.impact,f.solution_interest,f.review_status,f.cycle_number,f.previous_feedback_id,f.created_at,f.updated_at,c.comment_text,c.moderation_status AS comment_status FROM need_feedback f INNER JOIN needs n ON n.id=f.need_id LEFT JOIN feedback_comments c ON c.feedback_id=f.id "+where+" ORDER BY CASE f.review_status WHEN 'pending' THEN 0 ELSE 1 END,f.created_at DESC LIMIT 200");
+     const result=status==="all"?await stmt.all():await stmt.bind(status).all();
+     return json({success:true,data:result.results||[]},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error("Admin feedback list failed:",e);return json({success:false,error:"Unable to load feedback"},500)}
+   }
+   const feedbackDetailMatch=path.match(/^\/api\/admin\/feedback\/(\d+)$/);
+   if(feedbackDetailMatch&&method==="GET"){
+    try{
+     const id=Number(feedbackDetailMatch[1]);
+     const feedback=await env.DB.prepare("SELECT f.*,n.title AS need_title FROM need_feedback f INNER JOIN needs n ON n.id=f.need_id WHERE f.id=?").bind(id).first();
+     if(!feedback)return json({success:false,error:"Feedback not found"},404);
+     const [comment,history,logs]=await Promise.all([
+      env.DB.prepare("SELECT * FROM feedback_comments WHERE feedback_id=?").bind(id).first(),
+      env.DB.prepare("SELECT * FROM feedback_history WHERE feedback_id=? ORDER BY created_at DESC,id DESC LIMIT 100").bind(id).all(),
+      env.DB.prepare("SELECT * FROM feedback_moderation_logs WHERE feedback_id=? ORDER BY created_at DESC,id DESC LIMIT 100").bind(id).all()
+     ]);
+     return json({success:true,data:{...feedback,comment:comment||null,history:history.results||[],moderation_logs:logs.results||[]}},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error("Admin feedback detail failed:",e);return json({success:false,error:"Unable to load feedback detail"},500)}
+   }
+   const feedbackModerationMatch=path.match(/^\/api\/admin\/feedback\/(\d+)\/moderate$/);
+   if(feedbackModerationMatch&&method==="POST"){
+    try{
+     const id=Number(feedbackModerationMatch[1]),body=await request.json();
+     const action=String(body.action||"");
+     const notes=String(body.notes||"").trim().slice(0,2000);
+     const feedback=await env.DB.prepare("SELECT id,review_status FROM need_feedback WHERE id=?").bind(id).first();
+     if(!feedback)return json({success:false,error:"Feedback not found"},404);
+     const allowed=["approve_feedback","reject_feedback","mark_spam","approve_comment","reject_comment","remove_comment"];
+     if(!allowed.includes(action))return json({success:false,error:"Invalid moderation action"},400);
+     const comment=await env.DB.prepare("SELECT id,moderation_status FROM feedback_comments WHERE feedback_id=?").bind(id).first();
+     if((action==="approve_comment"||action==="reject_comment"||action==="remove_comment")&&!comment)return json({success:false,error:"No comment exists for this feedback"},404);
+     let statements=[];
+     if(action==="approve_feedback"||action==="reject_feedback"||action==="mark_spam"){
+      const next=action==="approve_feedback"?"approved":action==="reject_feedback"?"rejected":"spam";
+      if(feedback.review_status===next)return json({success:true,unchanged:true,review_status:next});
+      statements.push(env.DB.prepare("UPDATE need_feedback SET review_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(next,id));
+     }else{
+      const next=action==="approve_comment"?"approved":action==="reject_comment"?"rejected":"removed";
+      if(comment.moderation_status===next)return json({success:true,unchanged:true,comment_status:next});
+      statements.push(env.DB.prepare("UPDATE feedback_comments SET moderation_status=?,moderated_at=CURRENT_TIMESTAMP,moderated_by='authenticated_admin_session',public_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE feedback_id=?").bind(next,next,id));
+     }
+     statements.push(env.DB.prepare("INSERT INTO feedback_moderation_logs (feedback_id,comment_id,action,actor,notes) VALUES (?,?,?,'authenticated_admin_session',?)").bind(id,action,(action==="approve_comment"||action==="reject_comment"||action==="remove_comment")?comment.id:null,notes));
+     await env.DB.batch(statements);
+     const updated=await env.DB.prepare("SELECT review_status FROM need_feedback WHERE id=?").bind(id).first();
+     const updatedComment=await env.DB.prepare("SELECT moderation_status FROM feedback_comments WHERE feedback_id=?").bind(id).first();
+     return json({success:true,review_status:updated?.review_status||null,comment_status:updatedComment?.moderation_status||null},200,{"Cache-Control":"no-store"});
+    }catch(e){console.error("Feedback moderation failed:",e);return json({success:false,error:"Unable to moderate feedback"},500)}
+   }
+
    if(path==="/api/admin/similarity-review"&&method==="POST"){try{let body={};try{body=await request.json()}catch{}const result=await runSimilarityReview(env,body.limit||200);return json({success:true,...result},200,{"Cache-Control":"no-store"})}catch(e){console.error("Similarity review failed:",e);return json({success:false,error:"Unable to run similarity review"},500,{"Cache-Control":"no-store"})}}
    const clusterCurationMatch=path.match(/^\/api\/admin\/problem-clusters\/([a-zA-Z0-9_-]+)\/curation$/);
    if(clusterCurationMatch&&method==="POST"){
