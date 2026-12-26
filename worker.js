@@ -700,7 +700,7 @@ export default {
       if(comment.moderation_status===next)return json({success:true,unchanged:true,comment_status:next});
       statements.push(env.DB.prepare("UPDATE feedback_comments SET moderation_status=?,moderated_at=CURRENT_TIMESTAMP,moderated_by='authenticated_admin_session',public_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE feedback_id=?").bind(next,next,id));
      }
-     statements.push(env.DB.prepare("INSERT INTO feedback_moderation_logs (feedback_id,comment_id,action,actor,notes) VALUES (?,?,?,'authenticated_admin_session',?)").bind(id,action,(action==="approve_comment"||action==="reject_comment"||action==="remove_comment")?comment.id:null,notes));
+     statements.push(env.DB.prepare("INSERT INTO feedback_moderation_logs (feedback_id,comment_id,action,actor,notes) VALUES (?,?,?,'authenticated_admin_session',?)").bind(id,(action==="approve_comment"||action==="reject_comment"||action==="remove_comment")?comment.id:null,action,notes));
      await env.DB.batch(statements);
      const updated=await env.DB.prepare("SELECT review_status FROM need_feedback WHERE id=?").bind(id).first();
      const updatedComment=await env.DB.prepare("SELECT moderation_status FROM feedback_comments WHERE feedback_id=?").bind(id).first();
