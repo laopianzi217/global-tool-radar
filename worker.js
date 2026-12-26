@@ -603,7 +603,7 @@ export default {
         };
         const priorComment = await env.DB.prepare("SELECT comment_text FROM feedback_comments WHERE feedback_id=?").bind(feedbackId).first();
         oldSnapshot.additional_comments = priorComment?.comment_text || "";
-        const update = env.DB.prepare("UPDATE need_feedback SET experienced=?,frequency=?,impact=?,solution_interest=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        const update = env.DB.prepare("UPDATE need_feedback SET experienced=?,frequency=?,impact=?,solution_interest=?,review_status='pending',updated_at=CURRENT_TIMESTAMP WHERE id=?")
           .bind(values.experienced,values.frequency,values.impact,values.solution_interest,feedbackId);
         const history = env.DB.prepare("INSERT INTO feedback_history (feedback_id,event_type,before_json,after_json,actor_type,actor_key) VALUES (?,'updated',?,?,'visitor',?)")
           .bind(feedbackId,feedbackJson(oldSnapshot),afterJson,respondentKey);
