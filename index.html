@@ -284,6 +284,13 @@
     .feedback-submit:disabled{opacity:.55;cursor:wait}
     .feedback-message{margin-top:10px;font-size:13px;line-height:1.5;color:#475467}
     .turnstile-slot{margin-top:12px}
+    .feedback-summary{margin-top:14px;padding:13px 0 2px;border-top:1px solid #edf0f5}
+    .feedback-summary-message,.feedback-summary-heading,.feedback-comments-heading{margin:0;color:#667085;font-size:13px;line-height:1.6}
+    .feedback-summary-heading,.feedback-comments-heading{font-weight:700;color:#344054;margin-bottom:8px}
+    .feedback-summary-stats{display:flex;flex-wrap:wrap;gap:7px}
+    .feedback-summary-stat{padding:6px 8px;background:#f5f7fb;border-radius:6px;color:#667085;font-size:12px}
+    .feedback-comments{margin:6px 0 0;padding-left:20px;color:#667085;font-size:13px;line-height:1.6}
+    .feedback-comments li{margin:6px 0;overflow-wrap:anywhere}
     .feedback-note{font-size:12px;color:#748094;margin-top:8px}
 
     @media (max-width: 600px) {
@@ -477,6 +484,69 @@
       return element;
     }
 
+    function feedbackAverageLabel(value, labels) {
+      if (value === null || value === undefined || !Number.isFinite(Number(value))) return "Not available";
+      const index = Math.max(1, Math.min(labels.length, Math.round(Number(value))));
+      return labels[index - 1];
+    }
+
+    async function loadNeedFeedbackSummary(needId, container) {
+      try {
+        const response = await fetch(
+          API_BASE + "/api/needs/" + encodeURIComponent(needId) + "/feedback-summary"
+        );
+        if (!response.ok) throw new Error("Feedback summary request failed");
+        const result = await response.json();
+        container.replaceChildren();
+
+        if (result.success !== true) throw new Error("Invalid feedback summary response");
+
+        if (result.visible !== true) {
+          container.appendChild(
+            createTextElement("p", "feedback-summary-message", "Not enough feedback yet")
+          );
+          return;
+        }
+
+        const heading = createTextElement(
+          "p",
+          "feedback-summary-heading",
+          "Community feedback · " + result.unique_visitors + " independent visitors"
+        );
+        container.appendChild(heading);
+
+        const stats = document.createElement("div");
+        stats.className = "feedback-summary-stats";
+        [
+          ["Approved submissions", result.approved_cycles],
+          ["Experienced this problem", result.experienced_yes],
+          ["Would like a solution", result.solution_interest_yes],
+          ["Average frequency", feedbackAverageLabel(result.frequency_average, ["Rarely", "Monthly", "Weekly", "Daily"])],
+          ["Average work impact", feedbackAverageLabel(result.impact_average, ["Low", "Medium", "High"])]
+        ].forEach(([label, value]) => {
+          stats.appendChild(createTextElement("span", "feedback-summary-stat", label + ": " + value));
+        });
+        container.appendChild(stats);
+
+        if (Array.isArray(result.approved_comments) && result.approved_comments.length) {
+          container.appendChild(createTextElement("p", "feedback-comments-heading", "Community comments"));
+          const list = document.createElement("ul");
+          list.className = "feedback-comments";
+          result.approved_comments.forEach(comment => {
+            const item = document.createElement("li");
+            item.textContent = comment.text || "";
+            list.appendChild(item);
+          });
+          container.appendChild(list);
+        }
+      } catch (error) {
+        console.error("Feedback summary loading failed:", error);
+        container.replaceChildren(
+          createTextElement("p", "feedback-summary-message", "Feedback summary is temporarily unavailable.")
+        );
+      }
+    }
+
     function createNeedCard(need) {
       const card = document.createElement("article");
       card.className = "need-card";
@@ -532,6 +602,13 @@
         card.appendChild(scores);
       }
 
+
+      const feedbackSummary = document.createElement("section");
+      feedbackSummary.className = "feedback-summary";
+      feedbackSummary.setAttribute("aria-live", "polite");
+      feedbackSummary.appendChild(createTextElement("p", "feedback-summary-message", "Loading community feedback..."));
+      card.appendChild(feedbackSummary);
+      loadNeedFeedbackSummary(need.id, feedbackSummary);
 
       const feedbackButton = document.createElement("button");
       feedbackButton.type = "button";
