@@ -528,7 +528,41 @@ async function adminJson(request, env, data, status=200) {
 }
 export default {
  async scheduled(controller,env,ctx) {
-  const task=runRuleBasedAutoReview(env).then(async result=>{console.log("Scheduled rule-based auto-review completed:",JSON.stringify(result));const similarity=await runSimilarityReview(env,200);console.log("Scheduled similarity review completed:",JSON.stringify(similarity));}).catch(error=>console.error("Scheduled review pipeline failed:",error));
+  const task=(async()=>{
+   const startedAt=new Date().toISOString();
+   let runId=null;
+   try {
+    const inserted=await env.DB.prepare("INSERT INTO automation_runs (task_name,trigger_source,status,started_at) VALUES (?,?,?,?)")
+     .bind("scheduled_review_pipeline","cron","running",startedAt).run();
+    runId=inserted.meta?.last_row_id??null;
+   } catch(error) {
+    console.error("Automation run history is unavailable; continuing scheduled work:",error);
+   }
+   const summary={started_at:startedAt,rule_based_auto_review:null,similarity_review:null};
+   const errors=[];
+   try {
+    summary.rule_based_auto_review=await runRuleBasedAutoReview(env);
+    console.log("Scheduled rule-based auto-review completed:",JSON.stringify(summary.rule_based_auto_review));
+   } catch(error) {
+    errors.push("rule_based_auto_review: "+String(error?.message||error).slice(0,500));
+    console.error("Scheduled rule-based auto-review failed:",error);
+   }
+   try {
+    summary.similarity_review=await runSimilarityReview(env,200);
+    console.log("Scheduled similarity review completed:",JSON.stringify(summary.similarity_review));
+   } catch(error) {
+    errors.push("similarity_review: "+String(error?.message||error).slice(0,500));
+    console.error("Scheduled similarity review failed:",error);
+   }
+   const status=errors.length===0?"success":(summary.rule_based_auto_review||summary.similarity_review?"partial":"failed");
+   try {
+    if(runId!==null) await env.DB.prepare("UPDATE automation_runs SET status=?,finished_at=?,summary_json=?,error_text=? WHERE id=?")
+     .bind(status,new Date().toISOString(),JSON.stringify(summary),errors.length?errors.join("\\n"):null,runId).run();
+   } catch(error) {
+    console.error("Unable to finalize automation run history:",error);
+   }
+   console.log("Scheduled automation pipeline finished:",JSON.stringify({run_id:runId,status,errors}));
+  })();
   ctx.waitUntil(task);
  },
  async fetch(request,env) {
