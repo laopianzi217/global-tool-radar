@@ -42,3 +42,19 @@ if (failed) {
   process.exit(1);
 }
 console.log("All project integrity checks passed.");
+
+if (existsSync("migrations/0003_add_automation_run_history.sql")) {
+  const migration = readFileSync("migrations/0003_add_automation_run_history.sql", "utf8");
+  if (!/CREATE TABLE IF NOT EXISTS automation_runs/i.test(migration)) fail("Automation run history migration is missing");
+  else pass("Automation run history migration is present");
+} else {
+  fail("Automation run history migration is missing");
+}
+
+if (existsSync("worker.js")) {
+  const worker = readFileSync("worker.js", "utf8");
+  if (!/INSERT INTO automation_runs/.test(worker)) fail("Scheduled automation does not record run start");
+  else pass("Scheduled automation records run start");
+  if (!/UPDATE automation_runs SET status/.test(worker)) fail("Scheduled automation does not record run completion");
+  else pass("Scheduled automation records run completion");
+}
